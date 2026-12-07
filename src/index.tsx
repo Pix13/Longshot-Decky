@@ -1,4 +1,4 @@
-import { ButtonItem, ConfirmModal, DropdownItem, Field, PanelSection, PanelSectionRow, showModal } from "@decky/ui";
+import { ButtonItem, ConfirmModal, DropdownItem, Field, PanelSection, PanelSectionRow, showModal, staticClasses } from "@decky/ui";
 import { definePlugin, routerHook } from "@decky/api";
 import { FaGamepad } from "react-icons/fa";
 import {
@@ -200,7 +200,7 @@ export default definePlugin(() => {
   const unpatchMenu = patchLibraryMenu();
   return {
     name: "Longshot",
-    titleView: <div className="DialogHeader">Longshot</div>,
+    titleView: <div className={staticClasses.Title}>Longshot</div>,
     content: <Content />,
     icon: <FaGamepad />,
     onDismount() {

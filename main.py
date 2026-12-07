@@ -236,11 +236,26 @@ def _sum_for(sums_text, name):
     return ""
 
 
+def _update_lock():
+    """The launcher's own lock file, held while a swap runs (update.rs update_lock): the launcher's
+    updater and this one cannot replace the file together."""
+    import fcntl
+    path = LAUNCHER + ".update-lock"
+    _mkdir_user(DATA)
+    fresh = not os.path.exists(path)
+    f = open(path, "a+")
+    if fresh:
+        os.chmod(path, 0o644)
+        os.lchown(path, *_ids())
+    fcntl.flock(f, fcntl.LOCK_EX)
+    return f
+
+
 def _install(release):
     """The release's AppImage, checked and put in place with the earlier one kept beside it."""
     name = release["url"].rsplit("/", 1)[-1]
     _mkdir_user(DATA)
-    with tempfile.TemporaryDirectory(dir=DATA) as tmp:
+    with _update_lock(), tempfile.TemporaryDirectory(dir=DATA) as tmp:
         staged = os.path.join(tmp, "new")
         _get(release["url"], staged)
         sums = _get(release["sums"]) or b""
@@ -286,12 +301,13 @@ def _rollback():
     old = LAUNCHER + ".old"
     if not os.path.isfile(old):
         return False
-    shutil.copyfile(old, LAUNCHER + ".new")
-    os.chmod(LAUNCHER + ".new", 0o755)
-    os.replace(LAUNCHER + ".new", LAUNCHER)
-    os.lchown(LAUNCHER, *_ids())
-    tag = _read(LAUNCHER + ".old.version")
-    _write_user(LAUNCHER + ".version", (tag + "\n") if tag else "\n")
+    with _update_lock():
+        shutil.copyfile(old, LAUNCHER + ".new")
+        os.chmod(LAUNCHER + ".new", 0o755)
+        os.replace(LAUNCHER + ".new", LAUNCHER)
+        os.lchown(LAUNCHER, *_ids())
+        tag = _read(LAUNCHER + ".old.version")
+        _write_user(LAUNCHER + ".version", (tag + "\n") if tag else "\n")
     return True
 
 
@@ -590,10 +606,14 @@ def _set_env(name, value):
     if not SWITCH.fullmatch(name):
         raise ValueError("a switch name starts RX_, HOS_, LONGSHOT_, EDEN_, NVN_ or SDL_")
     path = _env_file(profile)
-    lines = [l for l in _read(path).splitlines() if l.split("=", 1)[0].strip() != name]
+    kept = []
+    for line in _read(path).splitlines():
+        t = line.strip()
+        if t and (t.startswith("#") or t.split("=", 1)[0].strip() != name):
+            kept.append(t)
     if value is not None and value != "":
-        lines.append(f"{name}={value}")
-    _write_user(path, "\n".join(lines) + "\n" if lines else "")
+        kept.append(f"{name}={value}")
+    _write_user(path, "\n".join(kept) + "\n" if kept else "")
 
 
 # --- paths of a shortcut -----------------------------------------------------------------------------
