@@ -13,7 +13,11 @@ jobs:
     name: types and backend tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+        with:
+          # The branch ref is always advertised; a bare SHA is not yet on the server right after a push.
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
 
       - uses: pnpm/action-setup@v4
         with:

@@ -14,7 +14,10 @@ jobs:
       TAG: ${{ github.ref_name }}
     steps:
       - name: Check out the tag
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
 
       - uses: pnpm/action-setup@v4
         with:
