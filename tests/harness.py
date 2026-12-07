@@ -168,6 +168,28 @@ def main():
     assert m._settings(profile_dir())["system/interface|menu_language"] == 3
     checked(m, "size, aspect, binding, number choices")
 
+    # A key that is not a bare TOML key is quoted; the game's reader takes it.
+    m._set_setting("system/developer", "autosave:", False)
+    parsed = tomllib.loads(open(settings_file()).read())
+    assert parsed["system/developer"]["autosave:"] is False
+    # A control character in a text is escaped.
+    m._set_setting("system/interface", "compact_menu_key", "A\rB\x07C")
+    assert tomllib.loads(open(settings_file()).read())["system/interface"]["compact_menu_key"] == "A\rB\x07C"
+    checked(m, "quoted key, control escapes")
+
+    # A hand-edited last line without its newline does not glue the next one; a spaced header is found.
+    with open(settings_file(), "w") as f:
+        f.write('[ "system/graphics" ]\nsharpness = 40')
+    m._set_setting("system/graphics", "fullscreen", True)
+    parsed = tomllib.loads(open(settings_file()).read())
+    assert parsed["system/graphics"] == {"sharpness": 40, "fullscreen": True}
+    checked(m, "no trailing newline, spaced header")
+
+    # The Layout preset always keeps its line, even at its default ("auto").
+    m._set_setting("system/controls", "layout_preset", 5)
+    assert tomllib.loads(open(settings_file()).read())["system/controls"]["layout_preset"] == "auto"
+    checked(m, "layout preset kept")
+
     # A bad value is refused, an unknown setting too.
     for bad in ((2, "toggle"), (-1, "slider of 0 to 100"), (500, "slider")):
         try:
@@ -182,13 +204,25 @@ def main():
         pass
     checked(m, "bad values and unknown settings refused")
 
-    # Reset one mod, then all.
+    # Reset one mod, then all: the `[lines]` table (the bindings) stays.
     m._reset_mod("system/graphics")
     parsed = tomllib.loads(open(settings_file()).read())
-    assert "system/graphics" not in parsed and parsed["system/interface"]["game_language"] == "de"
+    assert "system/graphics" not in parsed and parsed["system/controls"]["layout_preset"] == "auto"
+    # (the fixture's binding table, put back: a player's rebinds stay through a reset all)
+    with open(settings_file(), "a") as f:
+        f.write('\n["lines"]\npad_a = "1,2"\n')
     m._reset_all()
-    assert tomllib.loads(open(settings_file()).read()) == {}
-    checked(m, "reset a mod, reset all")
+    parsed = tomllib.loads(open(settings_file()).read())
+    assert "system/controls" not in parsed and parsed["lines"]["pad_a"] == "1,2"
+    checked(m, "reset a mod, reset all but the bindings")
+
+    # A Quality tier fills the rows the file leaves out: the panel shows the tier's value.
+    m._set_setting("system/graphics", "quality_preset", 2)                     # Low
+    v = m._settings(profile_dir())
+    assert v["system/graphics|sharpness"] == 30, v["system/graphics|sharpness"]
+    m._set_setting("system/graphics", "sharpness", 55)                         # a line wins over the tier
+    assert m._settings(profile_dir())["system/graphics|sharpness"] == 55
+    checked(m, "quality tier fills, a line wins")
 
     # Switches: only the game's own names, one line each, an empty value removes it.
     m._set_env("RX_VK_MESH_SHADERS", "compute")
@@ -212,25 +246,29 @@ def main():
     checked(m, "channel order, sums")
 
     # Releases: only the channel's, drafts out.
+    # Releases: only the channel's, drafts out, and nothing off the forge's own host.
     fake = [
         {"tag_name": "nightly-9-aaaaaaaa", "draft": False, "prerelease": True,
-         "assets": [{"name": "LongshotLauncher-nightly-9-aaaaaaaa-linux-x64.AppImage", "browser_download_url": "u9"},
-                    {"name": "SHA256SUMS", "browser_download_url": "s9"}]},
+         "assets": [{"name": "LongshotLauncher-nightly-9-aaaaaaaa-linux-x64.AppImage", "browser_download_url": "https://git.magicbean.dev/u9"},
+                    {"name": "SHA256SUMS", "browser_download_url": "https://git.magicbean.dev/s9"}]},
         {"tag_name": "v2.0.0", "draft": False, "prerelease": False,
-         "assets": [{"name": "LongshotLauncher-v2.0.0-linux-x64.AppImage", "browser_download_url": "u2"},
-                    {"name": "SHA256SUMS", "browser_download_url": "s2"}]},
+         "assets": [{"name": "LongshotLauncher-v2.0.0-linux-x64.AppImage", "browser_download_url": "https://git.magicbean.dev/u2"},
+                    {"name": "SHA256SUMS", "browser_download_url": "https://git.magicbean.dev/s2"}]},
         {"tag_name": "v1.9.0", "draft": True, "prerelease": False, "assets": []},
+        {"tag_name": "v1.8.0", "draft": False, "prerelease": False,
+         "assets": [{"name": "LongshotLauncher-v1.8.0-linux-x64.AppImage", "browser_download_url": "https://elsewhere.example/u8"},
+                    {"name": "SHA256SUMS", "browser_download_url": "https://git.magicbean.dev/s8"}]},
     ]
     m._get = lambda url, path=None: json.dumps(fake).encode() if path is None else url
     stable, _err = m._releases("stable")
-    assert [r["tag"] for r in stable] == ["v2.0.0"], stable
+    assert [r["tag"] for r in stable] == ["v2.0.0"], stable   # v1.8.0's file is off the forge
     nightly, _err = m._releases("nightly")
     assert [r["tag"] for r in nightly] == ["nightly-9-aaaaaaaa"]
     checked(m, "releases by channel")
 
     # Install: checksum checked, self-check read, the earlier launcher kept, rollback back.
     data = os.path.join(HOME, ".local/share/longshot")
-    m.DATA = data
+    m.BASE = data
     m.LAUNCHER = os.path.join(data, "LongshotLauncher.AppImage")
     old = b"old launcher"
     os.makedirs(data, exist_ok=True)
@@ -249,16 +287,17 @@ def main():
             f.write(new)
         return None
 
-    def fake_run(*cmd):
+    def fake_run(*cmd, timeout=None):
         return (0, "LongshotLauncher v2.0.0") if "--self-check" in cmd else (0, "")
 
-    m._get, m._run = fake_get, fake_run
+    m._get, m._run, m._as_user = fake_get, fake_run, fake_run
     m._set_channel("stable")
     m._install({"url": "https://git.magicbean.dev/r/LongshotLauncher-v2.0.0-linux-x64.AppImage", "tag": "v2.0.0", "sums": "https://git.magicbean.dev/s"})
     assert open(m.LAUNCHER, "rb").read() == new and open(m.LAUNCHER + ".old", "rb").read() == old
     assert m._installed_tag() == "v2.0.0"
-    assert json.load(open(os.path.join(m.LAUNCHER_SETTINGS)))["launcherChannel"] == "stable"
+    assert json.load(open(os.path.join(m._launcher_settings())))["launcherChannel"] == "stable"
     assert m._rollback() and open(m.LAUNCHER, "rb").read() == old and m._installed_tag() == "v1.3.1"
+    assert m._rollback() and open(m.LAUNCHER, "rb").read() == old    # it stays: a copy, not consumed
     checked(m, "install, checksum, rollback")
 
     # A wrong checksum leaves the launcher alone.

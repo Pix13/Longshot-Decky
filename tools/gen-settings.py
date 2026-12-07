@@ -81,6 +81,10 @@ def main():
         for s in manifest.get("settings", []):
             if s.get("store") != "options" or s.get("hidden"):
                 continue
+            # The device and monitor ids and the custom output size have no line of their own
+            # (Codec::has_line): the game's own rows keep them.
+            if s.get("codec") in ("device", "monitor", "outputText"):
+                continue
             place = s.get("place") or {}
             tab = place.get("tab")
             if tab not in TAB_OF:

@@ -99,6 +99,16 @@ export function Page() {
     load();
   }, [load]);
 
+  // A route that names another tab (the library menu's items) lands on it.
+  useEffect(() => {
+    if (asked) setTab(asked);
+  }, [asked]);
+
+  // The profile can move in the launcher while this page is open: each tab is read again on arrival.
+  useEffect(() => {
+    load();
+  }, [tab, load]);
+
   const write = async (what: string, work: () => Promise<Result>) => {
     setBusy(what);
     try {
@@ -240,7 +250,7 @@ export function Page() {
                     }
                     focusable
                   />
-                  {state.profile && (
+                  {state.profile && state.profiles.length > 0 && (
                     <DropdownItem
                       label="Profile"
                       description="The profile the tile and the launcher play"
@@ -266,12 +276,20 @@ export function Page() {
                     focusable
                   />
                   {envRows.map(([name, value]) => (
-                    <Field key={name} label={name} description={value} focusable>
+                    <TextField key={name} label={name} description="The value as longshot_env.txt keeps it"
+                      disabled={disabled} value={value} defaultValue={value}
+                      onBlur={(e) => {
+                        const raw = (e.target as HTMLInputElement).value.trim();
+                        if (raw !== value) write(name, () => setEnv(name, raw));
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                      }}>
                       <DialogButton style={{ minWidth: "3em" }} disabled={disabled}
                         onClick={() => write(name, () => setEnv(name, ""))}>
                         <FaTrash />
                       </DialogButton>
-                    </Field>
+                    </TextField>
                   ))}
                   <Field label="Add a switch" description="The game only reads the names above; an unknown one is skipped">
                     <div style={{ display: "flex", gap: "0.5em" }}>

@@ -12,6 +12,7 @@ import shutil
 import ssl
 import subprocess
 import tempfile
+import urllib.parse
 import urllib.request
 
 import decky
@@ -28,19 +29,18 @@ USER = decky.DECKY_USER
 HOME = decky.DECKY_USER_HOME
 # The launcher's own data root (docs/paths.md): launcher, launcher-settings.json, profiles, versions.
 _xdg = os.environ.get("XDG_DATA_HOME", "")
-DATA = os.path.join(_xdg, "longshot") if _xdg.startswith("/") and USER in HOME else os.path.join(HOME, ".local/share/longshot")
-LAUNCHER = os.path.join(DATA, "LongshotLauncher.AppImage")
-LAUNCHER_SETTINGS = os.path.join(DATA, "launcher/launcher-settings.json")
+BASE = os.path.join(_xdg, "longshot") if _xdg.startswith("/") and USER in HOME else os.path.join(HOME, ".local/share/longshot")
+LAUNCHER = os.path.join(BASE, "LongshotLauncher.AppImage")
 SETTINGS = os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "settings.json")
 SCHEMA = os.path.join(decky.DECKY_PLUGIN_DIR, "assets/settings.json")
-API = "https://git.magicbean.dev/api/v1/repos/MagicBeanDev/LongshotLauncher"
+FORGE = "git.magicbean.dev"
 REPO = "MagicBeanDev/LongshotLauncher"
+API = f"https://{FORGE}/api/v1/repos/{REPO}"
 CHANNELS = ("stable", "nightly")
 # The env switch file's own names (docs/dev/reference/switches.md): only these are read.
 SWITCH = re.compile(r"^(RX_|HOS_|LONGSHOT_|EDEN_|NVN_|SDL_)[A-Z0-9_]*$")
-# The launcher's own program and the game's: a running one owns the profile's settings file.
-_GAME_PROCESS = r"longshot-game|Longshot\.x86_64|longshot-builder"
-_UPDATE_LOCK = 0
+# The game and the builder, by their place or name: a running one owns the profile's settings file.
+_GAME_PROCESS = r"(^|/)Longshot\.x86_64( |$)|(^|/)longshot-builder( |$)"
 
 
 def _ids():
@@ -49,16 +49,19 @@ def _ids():
     return pw.pw_uid, pw.pw_gid
 
 
-def _as_user(*cmd, env=None):
+def _as_user(*cmd, env=None, timeout=120):
     """A command as the desktop user: the service is root, the launcher is the user's."""
     uid = _ids()[0]
     base = dict(os.environ, HOME=HOME, USER=USER, PATH=_PATH,
                 XDG_RUNTIME_DIR=f"/run/user/{uid}", DBUS_SESSION_BUS_ADDRESS=f"unix:path=/run/user/{uid}/bus")
     base.update(env or {})
-    runner = ["runuser", "-u", USER, "--"] if _which("runuser") else ["sudo", "-u", USER, "--"]
+    # runuser only works from root: in a player's own session the command runs as they are.
+    runner = []
+    if os.geteuid() == 0:
+        runner = ["runuser", "-u", USER, "--"] if _which("runuser") else ["sudo", "-u", USER, "--"]
     try:
-        p = subprocess.run(runner + list(cmd), capture_output=True, text=True, env=base)
-    except FileNotFoundError as e:
+        p = subprocess.run(runner + list(cmd), capture_output=True, text=True, env=base, timeout=timeout)
+    except (FileNotFoundError, subprocess.TimeoutExpired) as e:
         decky.logger.error("%s: %s", " ".join(cmd), e)
         return -1, str(e)
     out = (p.stdout + p.stderr).strip()
@@ -70,15 +73,29 @@ def _as_user(*cmd, env=None):
 _PATH = os.environ.get("PATH", "") + ":/usr/bin:/usr/sbin:/bin:/sbin"
 
 
-def _run(*cmd):
+def _run(*cmd, timeout=120):
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, env=dict(os.environ, PATH=_PATH))
-    except FileNotFoundError as e:
+        p = subprocess.run(cmd, capture_output=True, text=True,
+                           env=dict(os.environ, PATH=_PATH), timeout=timeout)
+    except (FileNotFoundError, subprocess.TimeoutExpired) as e:
         decky.logger.error("%s: %s", " ".join(cmd), e)
         return -1, str(e)
     out = (p.stdout + p.stderr).strip()
     decky.logger.info("%s -> %d %s", " ".join(cmd), p.returncode, out[-500:])
     return p.returncode, out
+
+
+def _spawn(*cmd):
+    """A long-running program as the desktop user, detached from the service."""
+    uid = _ids()[0]
+    env = dict(os.environ, HOME=HOME, USER=USER, PATH=_PATH,
+               XDG_RUNTIME_DIR=f"/run/user/{uid}", DBUS_SESSION_BUS_ADDRESS=f"unix:path=/run/user/{uid}/bus")
+    env.pop("LD_LIBRARY_PATH", None)
+    runner = []
+    if os.geteuid() == 0:
+        runner = ["runuser", "-u", USER, "--"] if _which("runuser") else ["sudo", "-u", USER, "--"]
+    return subprocess.Popen(runner + list(cmd), start_new_session=True, env=env,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def _which(name):
@@ -159,17 +176,45 @@ def _json_file(path):
         return {}
 
 
+def _control():
+    """The launcher's control folder (home.rs): the shortcut's LONGSHOT_LAUNCHER_HOME, a portable
+    <launcher>.home or Longshot/Longshot/.portable container beside the launcher, else the installed one."""
+    env = os.environ.get("LONGSHOT_LAUNCHER_HOME", "")
+    if env.startswith("/") and os.path.isdir(env):
+        return env
+    old = LAUNCHER + ".home"
+    if os.path.isdir(old):
+        return old
+    container = os.path.join(os.path.dirname(LAUNCHER), "Longshot")
+    if os.path.isdir(container) and os.path.isfile(os.path.join(container, ".portable")):
+        return container
+    return os.path.join(BASE, "launcher")
+
+
+def _launcher_settings():
+    return os.path.join(_control(), "launcher-settings.json")
+
+
+def _data_root():
+    """Where profiles and versions are (home.rs data_folder): the launcher's own dataFolder, the
+    portable folder, else the data root."""
+    folder = _json_file(_launcher_settings()).get("dataFolder", "")
+    if isinstance(folder, str) and folder.startswith("/"):
+        return os.path.realpath(folder)
+    return _control() if _control() != os.path.join(BASE, "launcher") else BASE
+
+
 # --- versions ---------------------------------------------------------------------------------------
 
 def _order(tag):
     """A release tag's order within its channel: nightlies by number, releases by version."""
     m = re.fullmatch(r"nightly-(\d+)-[0-9a-f]{8}", tag)
     if m:
-        return (1, int(m.group(1)))
+        return (1, int(m.group(1)), 0, 0, tag)
     m = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", tag)
     if m:
-        return (0, int(m.group(1)), int(m.group(2)), int(m.group(3)))
-    return (2, tag)
+        return (0, int(m.group(1)), int(m.group(2)), int(m.group(3)), tag)
+    return (2, 0, 0, 0, tag)
 
 
 def _channel_of(tag):
@@ -194,7 +239,8 @@ def _game_running():
 
 
 def _launch_running():
-    return _run("pgrep", "-f", "LongshotLauncher")[0] == 0
+    code, out = _run("pgrep", "-f", "LongshotLauncher")
+    return code == 0 and any(line.isdigit() for line in out.splitlines())
 
 
 # --- launcher releases -------------------------------------------------------------------------------
@@ -214,13 +260,23 @@ def _releases(channel):
         if channel == "stable" and rel.get("prerelease"):
             continue  # a nightly is a prerelease too: its tag decides
         prefix = f"LongshotLauncher-{tag}-"
-        assets = {a["name"]: a["browser_download_url"] for a in rel.get("assets", [])}
+        assets = {}
+        for a in rel.get("assets", []):
+            if a.get("name") and a.get("browser_download_url"):
+                assets[a["name"]] = a["browser_download_url"]
         file = assets.get(prefix + "linux-x64.AppImage") or assets.get(prefix + "x86_64.AppImage")
         sums = assets.get("SHA256SUMS")
-        if file and sums:
-            out.append({"tag": tag, "url": file, "sums": sums})
+        if file and sums and _is_forge(file) and _is_forge(sums):
+            out.append({"tag": tag, "url": file, "sums": sums,
+                        "name": rel.get("name") or tag})
     out.sort(key=lambda r: _order(r["tag"]), reverse=True)
     return out, ""
+
+
+def _is_forge(url):
+    """Only the forge's own host: the released URL is what is downloaded and run."""
+    host = urllib.parse.urlsplit(url).hostname or ""
+    return host == FORGE or host.endswith("." + FORGE)
 
 
 def _latest(channel):
@@ -241,7 +297,7 @@ def _update_lock():
     updater and this one cannot replace the file together."""
     import fcntl
     path = LAUNCHER + ".update-lock"
-    _mkdir_user(DATA)
+    _mkdir_user(_data_root())
     fresh = not os.path.exists(path)
     f = open(path, "a+")
     if fresh:
@@ -254,8 +310,9 @@ def _update_lock():
 def _install(release):
     """The release's AppImage, checked and put in place with the earlier one kept beside it."""
     name = release["url"].rsplit("/", 1)[-1]
-    _mkdir_user(DATA)
-    with _update_lock(), tempfile.TemporaryDirectory(dir=DATA) as tmp:
+    _mkdir_user(_data_root())
+    # The lock covers the download too: the launcher's own updater must not swap under a half check.
+    with _update_lock(), tempfile.TemporaryDirectory(dir=_data_root()) as tmp:
         staged = os.path.join(tmp, "new")
         _get(release["url"], staged)
         sums = _get(release["sums"]) or b""
@@ -274,23 +331,35 @@ def _install(release):
         shutil.copyfile(staged, new)
         os.chmod(new, 0o755)
         os.lchown(new, *_ids())
-    # The launcher's own check: it prints its name and the tag when it is the program it says.
-    code, out = _run(new, "--self-check")
-    if code != 0 or f"LongshotLauncher {release['tag']}" not in out.splitlines():
-        os.remove(new)
-        raise ValueError(f"the downloaded launcher did not report {release['tag']}: {out[-300:]}")
-    old = LAUNCHER + ".old"
-    if os.path.exists(LAUNCHER):
-        if os.path.exists(old):
-            os.remove(old)
-        shutil.copyfile(LAUNCHER, old)
-        os.chmod(old, 0o755)
-        os.lchown(old, *_ids())
-    if os.path.exists(LAUNCHER + ".version"):
-        shutil.copyfile(LAUNCHER + ".version", LAUNCHER + ".old.version")
-    os.replace(new, LAUNCHER)
-    os.chmod(LAUNCHER, 0o755)
-    os.lchown(LAUNCHER, *_ids())
+        with open(new, "rb") as f:
+            os.fsync(f.fileno())
+        # The launcher's own check, as the player: it prints its name and the tag when it is the program it says.
+        code, out = _as_user(new, "--self-check", timeout=60)
+        said = [line.strip() for line in out.splitlines()]
+        if code != 0 or f"LongshotLauncher {release['tag']}" not in said:
+            os.remove(new)
+            raise ValueError(f"the downloaded launcher did not report {release['tag']}: {out[-300:]}")
+        old = LAUNCHER + ".old"
+        if os.path.exists(LAUNCHER):
+            if os.path.exists(old):
+                os.remove(old)
+            shutil.copyfile(LAUNCHER, old)
+            os.chmod(old, 0o755)
+            os.lchown(old, *_ids())
+            if os.path.exists(LAUNCHER + ".version"):
+                shutil.copyfile(LAUNCHER + ".version", LAUNCHER + ".old.version")
+                # A rollback is repeatable: it restores this copy, which the swap does not consume.
+                shutil.copyfile(LAUNCHER + ".version", LAUNCHER + ".before.version")
+            # The file it will restore, kept whole beside it.
+            rolled = LAUNCHER + ".rolledback"
+            if os.path.exists(rolled):
+                os.remove(rolled)
+            shutil.copyfile(old, rolled)
+            os.chmod(rolled, 0o755)
+            os.lchown(rolled, *_ids())
+        os.replace(new, LAUNCHER)
+        os.chmod(LAUNCHER, 0o755)
+        os.lchown(LAUNCHER, *_ids())
     _write_user(LAUNCHER + ".version", release["tag"] + "\n")
     _set_channel(_channel_of(release["tag"]))
     _desktop_entry()
@@ -298,7 +367,10 @@ def _install(release):
 
 
 def _rollback():
-    old = LAUNCHER + ".old"
+    """Back to the file kept before the last swap; repeatable, it is a copy."""
+    old = LAUNCHER + ".rolledback"
+    if not os.path.isfile(old):
+        old = LAUNCHER + ".old"
     if not os.path.isfile(old):
         return False
     with _update_lock():
@@ -306,10 +378,9 @@ def _rollback():
         os.chmod(LAUNCHER + ".new", 0o755)
         os.replace(LAUNCHER + ".new", LAUNCHER)
         os.lchown(LAUNCHER, *_ids())
-        tag = _read(LAUNCHER + ".old.version")
-        _write_user(LAUNCHER + ".version", (tag + "\n") if tag else "\n")
+    tag = _read(LAUNCHER + ".before.version" if os.path.isfile(LAUNCHER + ".rolledback") else LAUNCHER + ".old.version")
+    _write_user(LAUNCHER + ".version", (tag + "\n") if tag else "\n")
     return True
-
 
 def _desktop_entry():
     """The menu entry the launcher would make itself: the panel can start it from Desktop mode too."""
@@ -327,17 +398,17 @@ def _set_channel(channel):
     s = _load()
     s["channel"] = channel
     _save(s)
-    data = _json_file(LAUNCHER_SETTINGS)
+    data = _json_file(_launcher_settings())
     if data.get("launcherChannel") != channel:
         data.setdefault("format", 2)
         data["launcherChannel"] = channel
-        _write_user(LAUNCHER_SETTINGS, json.dumps(data, indent=2) + "\n")
+        _write_user(_launcher_settings(), json.dumps(data, indent=2) + "\n")
 
 
 # --- profiles and the settings file ------------------------------------------------------------------
 
 def _profiles():
-    root = os.path.join(DATA, "profiles")
+    root = os.path.join(_data_root(), "profiles")
     out = []
     try:
         names = sorted(os.listdir(root))
@@ -354,8 +425,8 @@ def _profiles():
 
 def _profile_dir():
     """The profile the launcher plays: its current one, else the first (players::active_dir)."""
-    root = os.path.join(DATA, "profiles")
-    current = _json_file(LAUNCHER_SETTINGS).get("currentProfile", "")
+    root = os.path.join(_data_root(), "profiles")
+    current = _json_file(_launcher_settings()).get("currentProfile", "")
     if current and os.path.isdir(os.path.join(root, current)):
         return os.path.join(root, current)
     profiles = _profiles()
@@ -370,6 +441,12 @@ _HEADER = ("# Longshot's settings for this profile: only what differs from the d
            "# whose setting it is.\n# The game writes this file; edit it while the game is closed. "
            "`longshot --list-settings` lists every setting and its values.\n\n")
 
+# The rows a Quality tier sets (engine_rules.rs PRESETS, PRESET_KEYS), by the tier's column.
+_PRESETS = [[4, 2, 30, 1, 1, 1], [2, 2, 30, 1, 1, 0], [1, 1, 30, 1, 1, 0],
+            [1, 2, 40, 1, 1, 0], [1, 2, 50, 1, 1, 0]]
+_PRESET_ROWS = {"resolution": 0, "upscaling": 1, "sharpness": 2, "frame_pacing": 3,
+                "game_speed": 4, "handheld_profile": 5}
+
 
 def _unquote(text):
     """A TOML string's text (basic or literal quotes), else the raw text."""
@@ -383,7 +460,27 @@ def _unquote(text):
 
 
 def _quote(text):
-    return '"' + text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
+    """A TOML basic string: the escapes the format has, every control character among them (the `toml`
+    crate the game reads with refuses a raw one)."""
+    out = []
+    for c in text:
+        if c in '\\"':
+            out.append("\\" + c)
+        elif c == "\n":
+            out.append("\\n")
+        elif c == "\r":
+            out.append("\\r")
+        elif c == "\t":
+            out.append("\\t")
+        elif c == "\b":
+            out.append("\\b")
+        elif c == "\f":
+            out.append("\\f")
+        elif ord(c) < 0x20 or ord(c) == 0x7F:
+            out.append(f"\\u{ord(c):04X}")
+        else:
+            out.append(c)
+    return '"' + "".join(out) + '"'
 
 
 def _parse_toml(text):
@@ -457,13 +554,16 @@ def _set_line(text, mod, key, new):
     lines = text.splitlines(True)
     if not text.strip():
         lines = _HEADER.splitlines(True)
-    header = f'["{mod}"]'
-    start = next((i for i, l in enumerate(lines) if l.strip() == header), -1)
+    # A key that is not a bare TOML key (`autosave:` is not) is quoted; a table header may be spaced.
+    bare = re.fullmatch(r"[A-Za-z0-9_-]+", key)
+    written = key if bare else _quote(key)
+    header = re.compile(rf'\[\s*"{re.escape(mod)}"\s*\]')
+    start = next((i for i, l in enumerate(lines) if header.fullmatch(l.strip())), -1)
     if start < 0:
         if new is None:
-            return "".join(lines)
+            return "".join(l if l.endswith("\n") else l + "\n" for l in lines)
         tail = "" if lines and lines[-1].endswith("\n") else "\n"
-        return "".join(lines) + tail + f"\n{header}\n{key} = {new}\n"
+        return "".join(lines) + tail + f'\n["{mod}"]\n{written} = {new}\n'
     end = next((i for i in range(start + 1, len(lines)) if lines[i].lstrip().startswith("[")), len(lines))
     # The key's lines in the table go; the new one goes where the last was, else at the table's end.
     at, kept = -1, []
@@ -471,9 +571,10 @@ def _set_line(text, mod, key, new):
         if re.match(rf"""\s*(?:"{re.escape(key)}"|{re.escape(key)})\s*=""", lines[i]):
             at = len(kept)
         else:
-            kept.append(lines[i])
+            # (a hand-edited last line may have no end: it gets one before a line goes under it)
+            kept.append(lines[i] if lines[i].endswith("\n") else lines[i] + "\n")
     if new is not None:
-        line = f"{key} = {new}\n"
+        line = f"{written} = {new}\n"
         kept.insert(at if at >= 0 else len(kept), line)
     return "".join(lines[:start + 1] + kept + lines[end:])
 
@@ -494,9 +595,19 @@ def _settings(profile):
     text = _read(_settings_file(profile)) + "\n"
     values = _parse_toml(text)
     out = {}
+    missing = set()
     for s in rows:
         raw = values.get(f'{s["mod"]}\x00{s["key"]}')
+        if raw is None:
+            missing.add(f'{s["mod"]}|{s["key"]}')
         out[f'{s["mod"]}|{s["key"]}'] = s["default"] if raw is None else _value_of(s, raw)
+    # A Quality tier sets six graphics rows under the file (settings_file.rs preset_fill): with no line,
+    # the tier's value is what the game reads.
+    tier = out.get("system/graphics|quality_preset")
+    if isinstance(tier, int) and 1 <= tier <= 5:
+        for key, column in _PRESET_ROWS.items():
+            if f"system/graphics|{key}" in missing:
+                out[f"system/graphics|{key}"] = _PRESETS[tier - 1][column]
     return out
 
 
@@ -550,7 +661,8 @@ def _set_setting(mod, key, value):
         line = _line_text(s["kind"], s.get("codec", ""), s.get("first", 0), value)
     path = _settings_file(profile)
     text = _read(path)
-    new = None if value == s["default"] else line
+    # The game never leaves the Layout preset's line out: an absent one beside pad lines re-detects a layout.
+    new = line if key == "layout_preset" else (None if value == s["default"] else line)
     out = _set_line(text, mod, key, new)
     if out != text or not os.path.exists(path):
         _write_user(path, out)
@@ -562,10 +674,10 @@ def _reset_mod(mod):
         return
     path = _settings_file(profile)
     text = _read(path)
-    lines, drop = text.splitlines(True), False
-    kept = []
-    for line in lines:
-        if line.strip() == f'["{mod}"]':
+    header = re.compile(rf'\[\s*"{re.escape(mod)}"\s*\]')
+    kept, drop = [], False
+    for line in text.splitlines(True):
+        if header.fullmatch(line.strip()):
             drop = True
             continue
         if drop and line.lstrip().startswith("["):
@@ -576,10 +688,18 @@ def _reset_mod(mod):
 
 
 def _reset_all():
+    """Every mod's table goes; the `[lines]` table stays (the pad and key bindings, the file's version)."""
     profile = _profile_dir()
     if not profile:
         return
-    _write_user(_settings_file(profile), _HEADER)
+    path = _settings_file(profile)
+    lines, keep = [], False
+    for line in _read(path).splitlines(True):
+        if line.lstrip().startswith("["):
+            keep = line.strip() in ("[lines]", '["lines"]')
+        if keep:
+            lines.append(line)
+    _write_user(path, _HEADER + "".join(lines))
 
 
 # --- switches (longshot_env.txt) ---------------------------------------------------------------------
@@ -591,12 +711,13 @@ def _env_file(profile):
 def _env(profile):
     rows = {}
     try:
-        with open(_env_file(profile)) as f:
+        with open(_env_file(profile), encoding="utf-8-sig") as f:
             for line in f:
                 t = line.strip()
                 if "=" in t and not t.startswith("#"):
                     k, v = t.split("=", 1)
-                    rows[k.strip()] = v.strip()
+                    # A trailing ` # note` is the file's own (switches.md): not part of the value.
+                    rows[k.strip()] = re.split(r"\s+#", v, maxsplit=1)[0].strip().strip('"')
     except OSError:
         pass
     return rows
@@ -610,12 +731,22 @@ def _set_env(name, value):
     if not SWITCH.fullmatch(name):
         raise ValueError("a switch name starts RX_, HOS_, LONGSHOT_, EDEN_, NVN_ or SDL_")
     path = _env_file(profile)
-    kept = []
-    for line in _read(path).splitlines():
+    # Lines stay as they are (a comment keeps its place), a value's line is replaced or dropped.
+    kept, seen = [], False
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            raw = f.read().splitlines()
+    except OSError:
+        raw = []
+    for line in raw:
         t = line.strip()
-        if t and (t.startswith("#") or t.split("=", 1)[0].strip() != name):
-            kept.append(t)
-    if value is not None and value != "":
+        if t and not t.startswith("#") and t.split("=", 1)[0].strip() == name:
+            if value not in (None, "") and not seen:
+                kept.append(f"{name}={value}")
+                seen = True
+            continue
+        kept.append(line)
+    if value not in (None, "") and not seen:
         kept.append(f"{name}={value}")
     _write_user(path, "\n".join(kept) + "\n" if kept else "")
 
@@ -623,13 +754,13 @@ def _set_env(name, value):
 # --- paths of a shortcut -----------------------------------------------------------------------------
 
 def _versions():
-    root = os.path.join(DATA, "versions")
+    root = os.path.join(_data_root(), "versions")
     out = []
     try:
         names = os.listdir(root)
     except OSError:
         return out
-    default = _json_file(os.path.join(DATA, "library.json")).get("default", "")
+    default = _json_file(os.path.join(_data_root(), "library.json")).get("default", "")
     for name in names:
         record = _json_file(os.path.join(root, name, "version.json"))
         if not (record.get("format") == 1 and record.get("id") == name and record.get("version")):
@@ -666,7 +797,7 @@ class Plugin:
             "launcher_version": _installed_tag(),
             "channel": channel,
             "launcher": LAUNCHER,
-            "data_root": DATA,
+            "data_root": _data_root(),
             "profiles": await asyncio.to_thread(_profiles),
             "profile": profile,
             "versions": await asyncio.to_thread(_versions),
@@ -695,12 +826,14 @@ class Plugin:
             (_channel_of(_installed_tag()) if _installed_tag() else "stable")
         latest, error = await asyncio.to_thread(_latest, channel)
         installed = _installed_tag()
-        newer = bool(latest) and (
+        newer = bool(latest) and latest.get("tag") != installed and (
             not installed
             or _channel_of(installed) != channel
-            or _order(latest["tag"]) > _order(installed))
-        return {"channel": channel, "tag": latest.get("tag", ""), "url": latest.get("url", ""),
-                "sums": latest.get("sums", ""), "update": newer, "error": error}
+            # A tag in neither shape (a hand-made one) is not ordered: any other one is an update.
+            or _order(latest["tag"]) >= _order(installed))
+        return {"channel": channel, "tag": latest.get("tag", ""), "name": latest.get("name", ""),
+                "url": latest.get("url", ""), "sums": latest.get("sums", ""),
+                "update": newer, "error": error}
 
     # --- launcher ---------------------------------------------------------------------------------
 
@@ -713,7 +846,7 @@ class Plugin:
     async def install_launcher(self, url, tag, sums_url):
         if _game_running():
             return {"ok": False, "log": "a game is running"}
-        if not (url.startswith("https://git.magicbean.dev/") and "/releases/download/" in url):
+        if not (_is_forge(url) and "/releases/download/" in url):
             return {"ok": False, "log": "not a Longshot Launcher download"}
         try:
             await asyncio.to_thread(_install, {"url": url, "tag": tag, "sums": sums_url})
@@ -732,15 +865,16 @@ class Plugin:
     async def launch(self):
         if not _installed():
             return {"ok": False, "log": "install the launcher first"}
-        env = {"DISPLAY": ":0"} if os.path.exists("/tmp/.X11-unix/X0") else {}
+        # The launcher is the player's program: its home, session and display, not the service's.
         try:
-            subprocess.Popen(["runuser", "-u", USER, "--", "env", *[f"{k}={v}" for k, v in env.items()],
-                              LAUNCHER], start_new_session=True,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                             env=dict(os.environ, HOME=HOME, USER=USER, PATH=_PATH))
+            _spawn(LAUNCHER)
         except Exception as e:
             return {"ok": False, "log": str(e)}
-        return {"ok": True}
+        for _ in range(10):                      # it is up when its process is, a second or so on a cold start
+            if _launch_running():
+                return {"ok": True}
+            await asyncio.sleep(0.3)
+        return {"ok": False, "log": "the launcher did not stay up"}
 
     # --- settings ---------------------------------------------------------------------------------
 
@@ -800,11 +934,11 @@ class Plugin:
     # --- profile ----------------------------------------------------------------------------------
 
     async def set_profile(self, profile_id):
-        root = os.path.join(DATA, "profiles")
+        root = os.path.join(_data_root(), "profiles")
         if not os.path.isdir(os.path.join(root, profile_id)):
             return {"ok": False, "log": "no such profile"}
-        data = _json_file(LAUNCHER_SETTINGS)
+        data = _json_file(_launcher_settings())
         data.setdefault("format", 2)
         data["currentProfile"] = profile_id
-        await asyncio.to_thread(_write_user, LAUNCHER_SETTINGS, json.dumps(data, indent=2) + "\n")
+        await asyncio.to_thread(_write_user, _launcher_settings(), json.dumps(data, indent=2) + "\n")
         return {"ok": True}

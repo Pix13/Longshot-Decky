@@ -21,9 +21,10 @@ saves; this plugin drives it. It is not a copy of the launcher and needs one ins
 
 - **The launcher, on a channel.** Stable releases or nightlies, from
   [MagicBeanDev/LongshotLauncher](https://git.magicbean.dev/MagicBeanDev/LongshotLauncher): the
-  download is checked against the release's signed `SHA256SUMS` and the program's own
-  `--self-check`, the earlier launcher is kept beside it for a rollback, and the channel is written
-  into the launcher's own settings so both follow the same one. A game must be closed to update.
+  download comes from the forge's own host, is checked against the release's `SHA256SUMS` and the
+  program's own `--self-check`, the earlier launcher is kept beside it for a rollback, and the
+  channel is written into the launcher's own settings so both follow the same one. A game must be
+  closed to update.
 - **Launch options as settings.** Every setting Longshot keeps in a profile's `settings.toml` —
   graphics, upscaling, frame generation, audio, controls and bindings, gameplay and cheats, the
   interface, the developer rows — is a row here, with the game's own labels, help and ranges, tab
@@ -81,4 +82,6 @@ every tag: `pnpm build`, package, checksum, publish.
 - The rows the PC fills in (output device, monitor, GPU, menu language, NFC tags) are kept as their
   number: the game has the list, not the plugin.
 - Bindings are their Toggle column only; their pad and key inputs are the game's own Controls page.
+- A Quality tier (graphics' `quality_preset`) fills six rows under the file: those rows show the
+  tier's value until you give one its own line.
 - Longshot and the launcher are GPL-3.0-or-later (MagicBeanDev). This plugin is too.

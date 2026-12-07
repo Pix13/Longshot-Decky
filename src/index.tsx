@@ -7,9 +7,11 @@ import {
   latestRelease,
   rollbackLauncher,
   setChannel,
+  setProfile,
   short,
   toast,
   usePlugin,
+  type Release,
 } from "./api";
 import { patchLibraryMenu } from "./menu";
 import { Page } from "./page";
@@ -21,6 +23,21 @@ const CHANNELS = [
   { data: "nightly", label: "Nightly builds" },
 ];
 
+// The install is a program downloaded and started here: it is confirmed with its tag and channel.
+function confirmInstall(release: Release, then: () => Promise<void>) {
+  showModal(
+    <ConfirmModal
+      strTitle={`Install Longshot Launcher ${release.tag}`}
+      strDescription={
+        `This downloads the AppImage from the ${release.channel} channel, checks it against its SHA256SUMS and runs its own --self-check before it replaces the launcher. ` +
+        (release.channel === "nightly" ? "Nightly builds follow every change: they can break." : "")
+      }
+      strOKButtonText="Install"
+      onOK={() => void then()}
+    />,
+  );
+}
+
 // The side panel: the launcher (version, channel, install and updates), the tile that starts it, and
 // the way to the settings page.
 function Content() {
@@ -31,6 +48,12 @@ function Content() {
   const wrongChannel = !!release && !release.error && release.channel !== state.channel;
   const update = !!release?.url && (!!release.update || wrongChannel);
   const tileMade = !!state.shortcut?.appid;
+
+  const install = () =>
+    run("Installing the launcher", async () => {
+      const r = await installLauncher(release!.url, release!.tag, release!.sums);
+      toast(r.ok ? `${short(release!.tag)} installed` : r.log || "failed");
+    });
 
   return (
     <>
@@ -74,12 +97,7 @@ function Content() {
             <ButtonItem
               layout="below"
               disabled={!!busy || !release?.url || !!release?.error}
-              onClick={() =>
-                run("Installing the launcher", async () => {
-                  const r = await installLauncher(release!.url, release!.tag, release!.sums);
-                  toast(r.ok ? `${short(release!.tag)} installed` : r.log || "failed");
-                })
-              }
+              onClick={() => confirmInstall(release!, install)}
             >
               {busy === "Installing the launcher" ? "Installing..." : release?.url ? `Install ${short(release!.tag)}` : "No release found"}
             </ButtonItem>
@@ -92,10 +110,10 @@ function Content() {
               disabled={!!busy || (update && state.game_running)}
               onClick={() =>
                 update
-                  ? run("Updating the launcher", async () => {
+                  ? confirmInstall(release!, () => run("Updating the launcher", async () => {
                       const r = await installLauncher(release!.url, release!.tag, release!.sums);
                       toast(r.ok ? `${short(release!.tag)} installed` : r.log || "failed");
-                    })
+                    }))
                   : run("Check", async () => {
                       const r = await latestRelease();
                       toast(r.error ? `No connection: ${r.error}` : r.update ? `${short(r.tag)} is out` : "Up to date");
@@ -187,7 +205,19 @@ function Content() {
         </PanelSectionRow>
         {state.profiles.length > 1 && (
           <PanelSectionRow>
-            <Field label="Profiles" description="The settings page follows the profile the launcher plays" />
+            <DropdownItem
+              label="Profile"
+              description="The profile the tile and the settings page use"
+              disabled={!!busy || !!state.game_running}
+              rgOptions={state.profiles.map((p) => ({ data: p.id, label: p.name }))}
+              selectedOption={state.profile}
+              onChange={(o) =>
+                run("Profile", async () => {
+                  const r = await setProfile(String(o.data));
+                  if (!r.ok) toast(r.log || "failed");
+                })
+              }
+            />
           </PanelSectionRow>
         )}
       </PanelSection>
