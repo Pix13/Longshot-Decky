@@ -86,11 +86,37 @@ def _run(*cmd, timeout=120):
     return p.returncode, out
 
 
+def _session_env():
+    """The display of the player's session: the service runs as root with neither DISPLAY nor XAUTHORITY."""
+    out = {}
+    uid = _ids()[0]
+    code, pids = _run("pgrep", "-f", "steamwebhelper")
+    for line in pids.splitlines():
+        path = f"/proc/{line.strip()}/environ"
+        try:
+            with open(path, "rb") as f:
+                for item in f.read().split(b"\0"):
+                    k, _, v = item.partition(b"=")
+                    if k in (b"DISPLAY", b"WAYLAND_DISPLAY", b"XAUTHORITY") and v:
+                        out.setdefault(k.decode(), v.decode())
+        except OSError:
+            continue
+        if out:
+            break
+    env = {"DISPLAY": out.get("DISPLAY", ":0"),
+           "XAUTHORITY": out.get("XAUTHORITY", "/run/pressure-vessel/Xauthority")}
+    if out.get("WAYLAND_DISPLAY"):
+        env["WAYLAND_DISPLAY"] = out["WAYLAND_DISPLAY"]
+    env["XDG_RUNTIME_DIR"] = f"/run/user/{uid}"
+    return env
+
+
 def _spawn(*cmd):
     """A long-running program as the desktop user, detached from the service."""
     uid = _ids()[0]
     env = dict(os.environ, HOME=HOME, USER=USER, PATH=_PATH,
-               XDG_RUNTIME_DIR=f"/run/user/{uid}", DBUS_SESSION_BUS_ADDRESS=f"unix:path=/run/user/{uid}/bus")
+               DBUS_SESSION_BUS_ADDRESS=f"unix:path=/run/user/{uid}/bus")
+    env.update(_session_env())
     env.pop("LD_LIBRARY_PATH", None)
     runner = []
     if os.geteuid() == 0:
@@ -230,14 +256,15 @@ def _installed():
     return os.access(LAUNCHER, os.X_OK)
 
 
-def _running(pattern):
-    """A process matching `pattern`, a shell of ours aside: pgrep's own command carries the pattern."""
+def _running(pattern, skip=("sh", "bash", "dash", "zsh", "fish")):
+    """A process matching `pattern`, a shell or wrapper of ours aside: pgrep's own command carries the
+    pattern, and `runuser`/`sudo` only last as long as the program they started."""
     code, out = _run("pgrep", "-a", "-f", pattern)
     if code != 0:
         return False
     for line in out.splitlines():
         pid = line.split(None, 1)[0]
-        if pid.isdigit() and _read(f"/proc/{pid}/comm") not in ("sh", "bash", "dash", "zsh", "fish"):
+        if pid.isdigit() and _read(f"/proc/{pid}/comm") not in skip:
             return True
     return False
 
@@ -247,7 +274,8 @@ def _game_running():
 
 
 def _launch_running():
-    return _running(r"LongshotLauncher\.AppImage")
+    # The launcher's own process, not the runuser that starts it: that one is gone with it.
+    return _running(r"LongshotLauncher\.AppImage", ("sh", "bash", "dash", "zsh", "fish", "runuser", "sudo"))
 
 
 # --- launcher releases -------------------------------------------------------------------------------
@@ -896,7 +924,8 @@ class Plugin:
             _spawn(LAUNCHER)
         except Exception as e:
             return {"ok": False, "log": str(e)}
-        for _ in range(10):                      # it is up when its process is, a second or so on a cold start
+        await asyncio.sleep(1.2)                 # a launcher that cannot open its window dies inside a second
+        for _ in range(8):
             if _launch_running():
                 return {"ok": True}
             await asyncio.sleep(0.3)
