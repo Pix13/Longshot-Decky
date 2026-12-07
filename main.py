@@ -230,18 +230,24 @@ def _installed():
     return os.access(LAUNCHER, os.X_OK)
 
 
-def _game_running():
-    code, out = _run("pgrep", "-f", _GAME_PROCESS)
-    lines = [l for l in out.splitlines() if l.isdigit()]
+def _running(pattern):
+    """A process matching `pattern`, a shell of ours aside: pgrep's own command carries the pattern."""
+    code, out = _run("pgrep", "-a", "-f", pattern)
     if code != 0:
         return False
-    # pgrep matches any shell that carries the pattern: a shell of ours is not a game.
-    return bool(lines)
+    for line in out.splitlines():
+        pid = line.split(None, 1)[0]
+        if pid.isdigit() and _read(f"/proc/{pid}/comm") not in ("sh", "bash", "dash", "zsh", "fish"):
+            return True
+    return False
+
+
+def _game_running():
+    return _running(_GAME_PROCESS)
 
 
 def _launch_running():
-    code, out = _run("pgrep", "-f", "LongshotLauncher")
-    return code == 0 and any(line.isdigit() for line in out.splitlines())
+    return _running(r"LongshotLauncher\.AppImage")
 
 
 # --- launcher releases -------------------------------------------------------------------------------
