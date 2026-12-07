@@ -1,0 +1,211 @@
+import { ButtonItem, ConfirmModal, DropdownItem, Field, PanelSection, PanelSectionRow, showModal } from "@decky/ui";
+import { definePlugin, routerHook } from "@decky/api";
+import { FaGamepad } from "react-icons/fa";
+import {
+  installLauncher,
+  launchLauncher,
+  latestRelease,
+  rollbackLauncher,
+  setChannel,
+  short,
+  toast,
+  usePlugin,
+} from "./api";
+import { patchLibraryMenu } from "./menu";
+import { Page } from "./page";
+import { PAGE_ROUTE, openPage } from "./routes";
+import { TILE, syncTile } from "./shortcuts";
+
+const CHANNELS = [
+  { data: "stable", label: "Stable releases" },
+  { data: "nightly", label: "Nightly builds" },
+];
+
+// The side panel: the launcher (version, channel, install and updates), the tile that starts it, and
+// the way to the settings page.
+function Content() {
+  const { state, release, setRelease, busy, syncing, run } = usePlugin();
+
+  if (!state) return <PanelSection><PanelSectionRow><Field label="Loading..." /></PanelSectionRow></PanelSection>;
+
+  const wrongChannel = !!release && !release.error && release.channel !== state.channel;
+  const update = !!release?.url && (!!release.update || wrongChannel);
+  const tileMade = !!state.shortcut?.appid;
+
+  return (
+    <>
+      <PanelSection>
+        <PanelSectionRow>
+          <Field
+            label="Version"
+            description={
+              state.game_running ? "A game is running"
+                : state.installed ? `Longshot Launcher on the ${state.channel} channel`
+                : "The launcher builds Longshot from your own copy of the game"
+            }
+          >
+            {state.installed ? short(state.launcher_version) || "installed" : "not installed"}
+          </Field>
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <DropdownItem
+            label="Channel"
+            description="Nightly builds come after every change; stable ones are the releases"
+            disabled={!!busy || state.game_running}
+            rgOptions={CHANNELS}
+            selectedOption={state.channel}
+            onChange={(o) =>
+              run("Channel", async () => {
+                const r = await setChannel(String(o.data));
+                if (!r.ok) toast(r.log || "failed");
+                const rel = await latestRelease();
+                setRelease(rel);
+                toast(
+                  rel.error ? `No connection: ${rel.error}`
+                    : rel.url ? `The channel's newest is ${short(rel.tag)}: press Updates`
+                    : "No release on that channel",
+                );
+              })
+            }
+          />
+        </PanelSectionRow>
+        {!state.installed ? (
+          <PanelSectionRow>
+            <ButtonItem
+              layout="below"
+              disabled={!!busy || !release?.url || !!release?.error}
+              onClick={() =>
+                run("Installing the launcher", async () => {
+                  const r = await installLauncher(release!.url, release!.tag, release!.sums);
+                  toast(r.ok ? `${short(release!.tag)} installed` : r.log || "failed");
+                })
+              }
+            >
+              {busy === "Installing the launcher" ? "Installing..." : release?.url ? `Install ${short(release!.tag)}` : "No release found"}
+            </ButtonItem>
+          </PanelSectionRow>
+        ) : (
+          <PanelSectionRow>
+            <ButtonItem
+              layout="below"
+              description={update ? `${short(release!.tag)} is out on the ${release!.channel} channel` : "Press to check the channel"}
+              disabled={!!busy || (update && state.game_running)}
+              onClick={() =>
+                update
+                  ? run("Updating the launcher", async () => {
+                      const r = await installLauncher(release!.url, release!.tag, release!.sums);
+                      toast(r.ok ? `${short(release!.tag)} installed` : r.log || "failed");
+                    })
+                  : run("Check", async () => {
+                      const r = await latestRelease();
+                      toast(r.error ? `No connection: ${r.error}` : r.update ? `${short(r.tag)} is out` : "Up to date");
+                    })
+              }
+            >
+              {busy === "Updating the launcher" ? "Updating..." : busy === "Check" ? "Checking..." : update ? "Update" : "Updates"}
+            </ButtonItem>
+          </PanelSectionRow>
+        )}
+        {state.installed && state.rollback_available && (
+          <PanelSectionRow>
+            <ButtonItem
+              layout="below"
+              description="Puts the launcher kept beside this one back"
+              disabled={!!busy || state.game_running}
+              onClick={() =>
+                showModal(
+                  <ConfirmModal
+                    strTitle="Roll back the launcher"
+                    strDescription="Put the previous launcher back? The current one is replaced."
+                    strOKButtonText="Roll back"
+                    onOK={() =>
+                      run("Rollback", async () => {
+                        const r = await rollbackLauncher();
+                        toast(r.log || (r.ok ? "rolled back" : "failed"));
+                      })
+                    }
+                  />,
+                )
+              }
+            >
+              Roll back
+            </ButtonItem>
+          </PanelSectionRow>
+        )}
+        {release?.error && (
+          <PanelSectionRow>
+            <Field label="No connection to the release server" description={release.error} />
+          </PanelSectionRow>
+        )}
+      </PanelSection>
+
+      <PanelSection title="Longshot">
+        <PanelSectionRow>
+          <ButtonItem
+            layout="below"
+            description={state.installed ? (state.launcher_running ? "Already open" : "Builds, updates and plays; settings are in this plugin") : "Install the launcher first"}
+            disabled={!state.installed || !!busy || state.launcher_running}
+            onClick={() =>
+              run("Open", async () => {
+                const r = await launchLauncher();
+                if (!r.ok) toast(r.log || "failed");
+              })
+            }
+          >
+            Open the launcher
+          </ButtonItem>
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <ButtonItem
+            layout="below"
+            description={
+              !state.installed ? "Install the launcher first"
+                : !state.versions.length ? "Build a version in the launcher first"
+                : !state.profile ? "Create a profile in the launcher first"
+                : syncing ? "Adding to Steam..."
+                : tileMade ? `In your library, on the ${state.channel} channel` : "A tile that plays your profile's version"
+            }
+            disabled={!state.installed || !state.versions.length || !state.profile || !!busy || syncing}
+            onClick={() =>
+              run("Steam", async () => {
+                await syncTile(state);
+                toast(`${TILE} is in your library: restart Steam if it is running`);
+              })
+            }
+          >
+            {tileMade ? "Refresh the Steam tile" : "Add to Steam"}
+          </ButtonItem>
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <ButtonItem
+            layout="below"
+            description={`${state.schema_count} launch options: graphics, audio, controls, gameplay, switches`}
+            onClick={() => openPage()}
+          >
+            Settings
+          </ButtonItem>
+        </PanelSectionRow>
+        {state.profiles.length > 1 && (
+          <PanelSectionRow>
+            <Field label="Profiles" description="The settings page follows the profile the launcher plays" />
+          </PanelSectionRow>
+        )}
+      </PanelSection>
+    </>
+  );
+}
+
+export default definePlugin(() => {
+  routerHook.addRoute(PAGE_ROUTE, Page, { exact: true });
+  const unpatchMenu = patchLibraryMenu();
+  return {
+    name: "Longshot",
+    titleView: <div className="DialogHeader">Longshot</div>,
+    content: <Content />,
+    icon: <FaGamepad />,
+    onDismount() {
+      unpatchMenu();
+      routerHook.removeRoute(PAGE_ROUTE);
+    },
+  };
+});

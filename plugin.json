@@ -1,0 +1,17 @@
+{
+  "name": "Longshot",
+  "author": "Pix13",
+  "version": "0.1.0",
+  "flags": [
+    "root"
+  ],
+  "api_version": 1,
+  "publish": {
+    "tags": [
+      "game",
+      "root"
+    ],
+    "description": "Longshot in Game Mode: its launcher from a stable or nightly channel, its launch options as settings, and a tile that starts it.",
+    "image": "https://raw.githubusercontent.com/Pix13/Longshot-Decky/main/assets/icon.png"
+  }
+}

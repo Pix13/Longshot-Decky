@@ -1,0 +1,58 @@
+name: release
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  decky:
+    name: package and publish the plugin
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Check out the tag
+        uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Build the plugin
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+          test -f dist/index.js
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          pkg=Longshot
+          rm -rf "$pkg" && mkdir -p "$pkg"
+          cp -r dist assets "$pkg/"
+          cp plugin.json main.py package.json README.md LICENSE "$pkg/"
+          printf '%s\n' "$TAG" > "$pkg/RELEASE"
+          zip -qr "longshot-decky-$TAG-Decky.zip" "$pkg"
+          sha256sum "longshot-decky-$TAG-Decky.zip" > "longshot-decky-$TAG-Decky.zip.sha256"
+
+      - name: Check the package
+        run: |
+          set -euo pipefail
+          unzip -l "longshot-decky-$TAG-Decky.zip" |
+            grep -E 'Longshot/(plugin.json|main.py|dist/index.js|assets/settings.json|assets/icon.png|RELEASE)'
+          sha256sum -c "longshot-decky-$TAG-Decky.zip.sha256"
+          python3 -c 'import ast;ast.parse(open("main.py").read())'
+          python3 -c 'import json;d=json.load(open("assets/settings.json"));assert len(d["settings"])>200'
+
+      - name: Publish the release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: longshot-decky-*-Decky.zip*
+          generate_release_notes: true
