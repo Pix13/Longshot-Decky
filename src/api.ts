@@ -77,6 +77,7 @@ export interface Release {
   tag: string;
   url: string;
   sums: string;
+  sig: string;
   update: boolean;
   error?: string;
 }
@@ -107,7 +108,7 @@ export const getState = async () => {
 };
 export const latestRelease = callable<[], Release>("latest_release");
 export const setChannel = callable<[channel: string], Result>("set_channel");
-export const installLauncher = callable<[url: string, tag: string, sumsUrl: string], Result>("install_launcher");
+export const installLauncher = callable<[url: string, tag: string, sumsUrl: string, sigUrl: string], Result>("install_launcher");
 export const rollbackLauncher = callable<[], Result>("rollback_launcher");
 export const launchLauncher = callable<[], Result>("launch");
 export const getSchema = callable<[], Schema>("get_schema");

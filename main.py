@@ -33,9 +33,10 @@ BASE = os.path.join(_xdg, "longshot") if _xdg.startswith("/") and USER in HOME e
 LAUNCHER = os.path.join(BASE, "LongshotLauncher.AppImage")
 SETTINGS = os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "settings.json")
 SCHEMA = os.path.join(decky.DECKY_PLUGIN_DIR, "assets/settings.json")
-FORGE = "git.magicbean.dev"
+KEY = os.path.join(decky.DECKY_PLUGIN_DIR, "assets/release-key.pem")
+FORGE = "magicbean.dev"
 REPO = "MagicBeanDev/LongshotLauncher"
-API = f"https://{FORGE}/api/v1/repos/{REPO}"
+API = f"https://git.{FORGE}/api/v1/repos/{REPO}"
 CHANNELS = ("stable", "nightly")
 # The env switch file's own names (docs/dev/reference/switches.md): only these are read.
 SWITCH = re.compile(r"^(RX_|HOS_|LONGSHOT_|EDEN_|NVN_|SDL_)[A-Z0-9_]*$")
@@ -266,17 +267,31 @@ def _releases(channel):
                 assets[a["name"]] = a["browser_download_url"]
         file = assets.get(prefix + "linux-x64.AppImage") or assets.get(prefix + "x86_64.AppImage")
         sums = assets.get("SHA256SUMS")
-        if file and sums and _is_forge(file) and _is_forge(sums):
-            out.append({"tag": tag, "url": file, "sums": sums,
+        sig = assets.get("SHA256SUMS.sig")
+        if file and sums and sig and all(_is_forge(u) for u in (file, sums, sig)):
+            out.append({"tag": tag, "url": file, "sums": sums, "sig": sig,
                         "name": rel.get("name") or tag})
     out.sort(key=lambda r: _order(r["tag"]), reverse=True)
     return out, ""
 
 
 def _is_forge(url):
-    """Only the forge's own host: the released URL is what is downloaded and run."""
+    """Only the project's own hosts, the forge and its download one: the URL is what is downloaded
+    and run, so a released one off them is refused."""
     host = urllib.parse.urlsplit(url).hostname or ""
     return host == FORGE or host.endswith("." + FORGE)
+
+
+def _verify_sums(sums, signature, tmp):
+    """The release's SHA256SUMS signature (ECDSA P-256, the key in assets/release-key.pem): a sums file
+    that any mirror could write is not enough for the file it names."""
+    der = os.path.join(tmp, "SHA256SUMS.der")
+    with open(der, "wb") as f:
+        f.write(base64.b64decode(signature.decode().strip(), validate=True))
+    # openssl verifies P-256 the way the launcher's own verifier does: SHA-256 over the sums bytes.
+    code, out = _run("openssl", "dgst", "-sha256", "-verify", KEY, "-signature", der, sums, timeout=60)
+    if code != 0:
+        raise ValueError(f"the release's SHA256SUMS is not signed by the launcher's key: {out[-200:]}")
 
 
 def _latest(channel):
@@ -315,7 +330,11 @@ def _install(release):
     with _update_lock(), tempfile.TemporaryDirectory(dir=_data_root()) as tmp:
         staged = os.path.join(tmp, "new")
         _get(release["url"], staged)
-        sums = _get(release["sums"]) or b""
+        sums_path = os.path.join(tmp, "SHA256SUMS")
+        _get(release["sums"], sums_path)
+        sig = _get(release["sig"]) or b""
+        _verify_sums(sums_path, sig, tmp)
+        sums = open(sums_path, "rb").read()
         want = _sum_for(sums.decode(), name)
         if not want:
             raise ValueError(f"no checksum for {name} in SHA256SUMS")
@@ -833,7 +852,7 @@ class Plugin:
             or _order(latest["tag"]) >= _order(installed))
         return {"channel": channel, "tag": latest.get("tag", ""), "name": latest.get("name", ""),
                 "url": latest.get("url", ""), "sums": latest.get("sums", ""),
-                "update": newer, "error": error}
+                "sig": latest.get("sig", ""), "update": newer, "error": error}
 
     # --- launcher ---------------------------------------------------------------------------------
 
@@ -843,13 +862,14 @@ class Plugin:
         await asyncio.to_thread(_set_channel, channel)
         return {"ok": True}
 
-    async def install_launcher(self, url, tag, sums_url):
+    async def install_launcher(self, url, tag, sums_url, sig_url):
         if _game_running():
             return {"ok": False, "log": "a game is running"}
-        if not (_is_forge(url) and "/releases/download/" in url):
+        if not (_is_forge(url) and _is_forge(sums_url) and _is_forge(sig_url)
+                and "/releases/download/" in url):
             return {"ok": False, "log": "not a Longshot Launcher download"}
         try:
-            await asyncio.to_thread(_install, {"url": url, "tag": tag, "sums": sums_url})
+            await asyncio.to_thread(_install, {"url": url, "tag": tag, "sums": sums_url, "sig": sig_url})
         except Exception as e:
             decky.logger.exception("install")
             return {"ok": False, "log": str(e)}

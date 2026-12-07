@@ -10,6 +10,7 @@ import importlib.util
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import tomllib
@@ -22,6 +23,9 @@ SETTINGS = os.path.join(ROOT, "settings")
 RUNTIME = os.path.join(ROOT, "runtime")
 MAIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "main.py")
 SCHEMA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "settings.json")
+KEYFILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "release-key.pem")
+SUMS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "SHA256SUMS")
+SUMS_SIG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "SHA256SUMS.sig")
 
 
 def make_decky():
@@ -42,6 +46,7 @@ def load():
     make_decky()
     os.makedirs(os.path.join(PLUGIN, "assets"), exist_ok=True)
     shutil.copyfile(SCHEMA, os.path.join(PLUGIN, "assets", "settings.json"))
+    shutil.copyfile(KEYFILE, os.path.join(PLUGIN, "assets", "release-key.pem"))
     with open(os.path.join(PLUGIN, "assets", "icon.png"), "wb") as f:
         f.write(b"\x89PNG\r\n\x1a\n")
     spec = importlib.util.spec_from_file_location("plugin_main", MAIN)
@@ -89,6 +94,7 @@ def checked(m, name):
 
 def main():
     m = load()
+    VERIFY = m._verify_sums
     make_profile()
     rows = {f'{s["mod"]}|{s["key"]}': s for s in m._schema()["settings"]}
     assert len(rows) > 200, len(rows)
@@ -250,18 +256,24 @@ def main():
     fake = [
         {"tag_name": "nightly-9-aaaaaaaa", "draft": False, "prerelease": True,
          "assets": [{"name": "LongshotLauncher-nightly-9-aaaaaaaa-linux-x64.AppImage", "browser_download_url": "https://git.magicbean.dev/u9"},
-                    {"name": "SHA256SUMS", "browser_download_url": "https://git.magicbean.dev/s9"}]},
+                    {"name": "SHA256SUMS", "browser_download_url": "https://git.magicbean.dev/s9"},
+                    {"name": "SHA256SUMS.sig", "browser_download_url": "https://git.magicbean.dev/g9"}]},
         {"tag_name": "v2.0.0", "draft": False, "prerelease": False,
          "assets": [{"name": "LongshotLauncher-v2.0.0-linux-x64.AppImage", "browser_download_url": "https://git.magicbean.dev/u2"},
-                    {"name": "SHA256SUMS", "browser_download_url": "https://git.magicbean.dev/s2"}]},
+                    {"name": "SHA256SUMS", "browser_download_url": "https://git.magicbean.dev/s2"},
+                    {"name": "SHA256SUMS.sig", "browser_download_url": "https://git-cdn.magicbean.dev/g2"}]},
         {"tag_name": "v1.9.0", "draft": True, "prerelease": False, "assets": []},
         {"tag_name": "v1.8.0", "draft": False, "prerelease": False,
          "assets": [{"name": "LongshotLauncher-v1.8.0-linux-x64.AppImage", "browser_download_url": "https://elsewhere.example/u8"},
-                    {"name": "SHA256SUMS", "browser_download_url": "https://git.magicbean.dev/s8"}]},
+                    {"name": "SHA256SUMS", "browser_download_url": "https://git.magicbean.dev/s8"},
+                    {"name": "SHA256SUMS.sig", "browser_download_url": "https://git.magicbean.dev/g8"}]},
+        {"tag_name": "v1.7.0", "draft": False, "prerelease": False,
+         "assets": [{"name": "LongshotLauncher-v1.7.0-linux-x64.AppImage", "browser_download_url": "https://git.magicbean.dev/u7"},
+                    {"name": "SHA256SUMS", "browser_download_url": "https://git.magicbean.dev/s7"}]},   # no signature
     ]
     m._get = lambda url, path=None: json.dumps(fake).encode() if path is None else url
     stable, _err = m._releases("stable")
-    assert [r["tag"] for r in stable] == ["v2.0.0"], stable   # v1.8.0's file is off the forge
+    assert [r["tag"] for r in stable] == ["v2.0.0"], stable   # v1.8.0's file is off the forge, v1.7.0 has no signature
     nightly, _err = m._releases("nightly")
     assert [r["tag"] for r in nightly] == ["nightly-9-aaaaaaaa"]
     checked(m, "releases by channel")
@@ -283,16 +295,28 @@ def main():
     def fake_get(url, path=None):
         if path is None:
             return f"{digest}  LongshotLauncher-v2.0.0-linux-x64.AppImage\n".encode()
-        with open(path, "wb") as f:
-            f.write(new)
+        if path.endswith("SHA256SUMS"):
+            with open(path, "wb") as f:
+                f.write(f"{digest}  LongshotLauncher-v2.0.0-linux-x64.AppImage\n".encode())
+        elif path.endswith(".sig"):
+            with open(path, "wb") as f:
+                f.write(b"c2lnbmF0dXJl")
+        else:
+            with open(path, "wb") as f:
+                f.write(new)
         return None
 
     def fake_run(*cmd, timeout=None):
+        if cmd and cmd[0] == "openssl":           # the signature check is real, with the real tool
+            p = subprocess.run(cmd, capture_output=True, text=True)
+            return p.returncode, (p.stdout + p.stderr)
         return (0, "LongshotLauncher v2.0.0") if "--self-check" in cmd else (0, "")
 
     m._get, m._run, m._as_user = fake_get, fake_run, fake_run
+    m._verify_sums = lambda sums, sig, tmp: None      # the signature itself is tested below
     m._set_channel("stable")
-    m._install({"url": "https://git.magicbean.dev/r/LongshotLauncher-v2.0.0-linux-x64.AppImage", "tag": "v2.0.0", "sums": "https://git.magicbean.dev/s"})
+    m._install({"url": "https://git.magicbean.dev/r/LongshotLauncher-v2.0.0-linux-x64.AppImage",
+                "tag": "v2.0.0", "sums": "https://git.magicbean.dev/s", "sig": "https://git.magicbean.dev/g"})
     assert open(m.LAUNCHER, "rb").read() == new and open(m.LAUNCHER + ".old", "rb").read() == old
     assert m._installed_tag() == "v2.0.0"
     assert json.load(open(os.path.join(m._launcher_settings())))["launcherChannel"] == "stable"
@@ -302,14 +326,37 @@ def main():
 
     # A wrong checksum leaves the launcher alone.
     m._get = lambda url, path=None: (
-        b"0000  LongshotLauncher-v9.0.0-linux-x64.AppImage\n" if path is None else open(path, "wb").write(new))
+        b"0000  LongshotLauncher-v9.0.0-linux-x64.AppImage\n" if path is None else open(path, "wb").write(
+            b"0000  LongshotLauncher-v2.0.0-linux-x64.AppImage\n" if path.endswith("SHA256SUMS") else new))
     try:
-        m._install({"url": "https://git.magicbean.dev/r/LongshotLauncher-v2.0.0-linux-x64.AppImage", "tag": "v9.0.0", "sums": "https://git.magicbean.dev/s"})
+        m._install({"url": "https://git.magicbean.dev/r/LongshotLauncher-v2.0.0-linux-x64.AppImage",
+                    "tag": "v9.0.0", "sums": "https://git.magicbean.dev/s", "sig": "https://git.magicbean.dev/g"})
         raise AssertionError("wrong checksum taken")
     except ValueError as e:
         assert "checksum" in str(e)
     assert open(m.LAUNCHER, "rb").read() == old
     checked(m, "checksum mismatch refused")
+
+    # The release's own signature: the real v2.0.0 sums and signature verify with the bundled key.
+    real = VERIFY
+    tmp = tempfile.mkdtemp(dir=ROOT)
+    signed = os.path.join(tmp, "SHA256SUMS")
+    shutil.copyfile(SUMS, signed)
+    real(signed, open(SUMS_SIG, "rb").read(), tmp)
+    tampered = os.path.join(tmp, "bad")
+    with open(tampered, "w") as f:
+        f.write(open(SUMS).read().replace("51f90", "41f90"))
+    try:
+        real(tampered, open(SUMS_SIG, "rb").read(), tmp)
+        raise AssertionError("a changed sums file verified")
+    except ValueError as e:
+        assert "sign" in str(e)
+    try:
+        real(signed, open(SUMS_SIG, "rb").read()[:40], tmp)
+        raise AssertionError("a cut signature verified")
+    except ValueError:
+        pass
+    checked(m, "release signature checked, tampering refused")
 
     # The state and the schema.
     m._get = lambda url, path=None: json.dumps(fake).encode() if path is None else None

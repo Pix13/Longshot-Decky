@@ -21,10 +21,11 @@ saves; this plugin drives it. It is not a copy of the launcher and needs one ins
 
 - **The launcher, on a channel.** Stable releases or nightlies, from
   [MagicBeanDev/LongshotLauncher](https://git.magicbean.dev/MagicBeanDev/LongshotLauncher): the
-  download comes from the forge's own host, is checked against the release's `SHA256SUMS` and the
-  program's own `--self-check`, the earlier launcher is kept beside it for a rollback, and the
-  channel is written into the launcher's own settings so both follow the same one. A game must be
-  closed to update.
+  download comes from the project's own hosts, its `SHA256SUMS` must carry the release's signature
+  (ECDSA P-256, checked against the key in `assets/release-key.pem`), and the program must pass its
+  own `--self-check`; only then does it replace the launcher, with the earlier one kept beside it for
+  a rollback, and the channel written into the launcher's own settings so both follow the same one.
+  A game must be closed to update.
 - **Launch options as settings.** Every setting Longshot keeps in a profile's `settings.toml` —
   graphics, upscaling, frame generation, audio, controls and bindings, gameplay and cheats, the
   interface, the developer rows — is a row here, with the game's own labels, help and ranges, tab
@@ -72,6 +73,7 @@ every tag: `pnpm build`, package, checksum, publish.
 | `src/shortcuts.ts` | The Steam tile and its artwork (SteamClient is only in the frontend). |
 | `src/menu.tsx` | The item in the tile's library menu. |
 | `assets/settings.json` | The rows, from `tools/gen-settings.py`. |
+| `assets/release-key.pem` | The launcher's release signing key, for the sums' signature. |
 | `assets/icon.png` | The launcher's logo, for the tile's artwork. |
 
 ## Notes
@@ -82,6 +84,8 @@ every tag: `pnpm build`, package, checksum, publish.
 - The rows the PC fills in (output device, monitor, GPU, menu language, NFC tags) are kept as their
   number: the game has the list, not the plugin.
 - Bindings are their Toggle column only; their pad and key inputs are the game's own Controls page.
+- The stable channel installs the launcher the game's own download page hands out; the game's version
+  (4.0) and the launcher's (2.0) are different numbers.
 - A Quality tier (graphics' `quality_preset`) fills six rows under the file: those rows show the
   tier's value until you give one its own line.
 - Longshot and the launcher are GPL-3.0-or-later (MagicBeanDev). This plugin is too.

@@ -29,7 +29,7 @@ function confirmInstall(release: Release, then: () => Promise<void>) {
     <ConfirmModal
       strTitle={`Install Longshot Launcher ${release.tag}`}
       strDescription={
-        `This downloads the AppImage from the ${release.channel} channel, checks it against its SHA256SUMS and runs its own --self-check before it replaces the launcher. ` +
+        `This downloads the AppImage from the ${release.channel} channel, checks the release's signed SHA256SUMS and the program's own --self-check before it replaces the launcher. ` +
         (release.channel === "nightly" ? "Nightly builds follow every change: they can break." : "")
       }
       strOKButtonText="Install"
@@ -51,7 +51,7 @@ function Content() {
 
   const install = () =>
     run("Installing the launcher", async () => {
-      const r = await installLauncher(release!.url, release!.tag, release!.sums);
+      const r = await installLauncher(release!.url, release!.tag, release!.sums, release!.sig);
       toast(r.ok ? `${short(release!.tag)} installed` : r.log || "failed");
     });
 
@@ -111,7 +111,7 @@ function Content() {
               onClick={() =>
                 update
                   ? confirmInstall(release!, () => run("Updating the launcher", async () => {
-                      const r = await installLauncher(release!.url, release!.tag, release!.sums);
+                      const r = await installLauncher(release!.url, release!.tag, release!.sums, release!.sig);
                       toast(r.ok ? `${short(release!.tag)} installed` : r.log || "failed");
                     }))
                   : run("Check", async () => {
