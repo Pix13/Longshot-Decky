@@ -158,7 +158,15 @@ def main():
     assert "ultrawide" not in tomllib.loads(open(settings_file()).read())["system/graphics"]
     m._set_setting("system/controls", "toggle_a", True)
     assert tomllib.loads(open(settings_file()).read())["system/controls"]["toggle_a"] is True
-    checked(m, "size, aspect, binding")
+    # A choice whose labels are numbers keeps its number (first + index: "45" is -2 here).
+    m._set_setting("system/graphics", "frame_rate_cap", 0)
+    assert tomllib.loads(open(settings_file()).read())["system/graphics"]["frame_rate_cap"] == -2
+    assert m._settings(profile_dir())["system/graphics|frame_rate_cap"] == 0
+    # A list the PC fills in is its number too.
+    m._set_setting("system/interface", "menu_language", 3)
+    assert tomllib.loads(open(settings_file()).read())["system/interface"]["menu_language"] == 3
+    assert m._settings(profile_dir())["system/interface|menu_language"] == 3
+    checked(m, "size, aspect, binding, number choices")
 
     # A bad value is refused, an unknown setting too.
     for bad in ((2, "toggle"), (-1, "slider of 0 to 100"), (500, "slider")):

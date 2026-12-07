@@ -181,7 +181,7 @@ export function Page() {
           }} />
       );
     }
-    if (row.kind === "choice" && row.options?.length && row.names?.length) {
+    if (row.kind === "choice" && row.options?.length && (row.names?.length || !row.choicesFrom)) {
       return (
         <DropdownItem key={row.key} label={label} description={description} disabled={disabled}
           rgOptions={row.options.map((o, i) => ({ data: i, label: o }))}

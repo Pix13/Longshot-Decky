@@ -124,7 +124,15 @@ def main():
             elif kind == "choice":
                 options = list(s.get("options", []))
                 row["options"] = options
-                row["names"] = [choice_name(o) for o in options]
+                names = [choice_name(o) for o in options]
+                # The game names a choice's value only when every name is usable and the list is not the
+                # PC's (choice_names): else the value is a number, and a name written would be dropped.
+                usable = (
+                    all(n and not n.isdigit() and n not in ("true", "false") for n in names)
+                    and len(set(names)) == len(names)
+                )
+                if usable and (not s.get("choicesFrom") or s.get("codec") in ("theme", "preset", "language")):
+                    row["names"] = names
                 row["default"] = s.get("default", 0)
                 if s["id"] == "game_language":
                     row["options"] = ["Auto"] + [name for _, name in LANGUAGES]

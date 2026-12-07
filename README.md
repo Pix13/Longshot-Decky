@@ -78,7 +78,7 @@ every tag: `pnpm build`, package, checksum, publish.
 - The settings are the profile's the launcher plays (its current one); the page's profile row
   switches it.
 - A setting written here is read at the game's next start, like one in its own menu.
-- The rows the PC fills in (output device, monitor, GPU, sizes) are kept as their number or size:
-  the game has the list, not the plugin.
+- The rows the PC fills in (output device, monitor, GPU, menu language, NFC tags) are kept as their
+  number: the game has the list, not the plugin.
 - Bindings are their Toggle column only; their pad and key inputs are the game's own Controls page.
 - Longshot and the launcher are GPL-3.0-or-later (MagicBeanDev). This plugin is too.

@@ -435,9 +435,12 @@ def _value_of(setting, raw):
             except ValueError:
                 return setting["default"]
         names = setting.get("names") or []
-        if raw in names:
-            return names.index(raw)
-        return setting["default"]
+        if names:
+            return names.index(raw) if raw in names else setting["default"]
+        try:
+            return int(float(raw)) - int(setting.get("first", 0))
+        except ValueError:
+            return setting["default"]
     if kind == "slider" or kind == "number":
         try:
             n = float(raw)
@@ -510,7 +513,8 @@ def _validate(s, value):
                 raise ValueError("a size, <width>x<height>")
             return value.strip()
         n = len(s.get("options") or [])
-        if not isinstance(value, int) or value < 0 or (codec != "aspect" and s.get("names") and int(value) >= n):
+        beyond = codec == "aspect" or s.get("choicesFrom")
+        if not isinstance(value, int) or value < 0 or (int(value) >= n and not beyond):
             raise ValueError(f"a choice of {n}")
         return value
     if kind in ("slider", "number"):
