@@ -21,11 +21,9 @@ jobs:
           sudo apt-get install -y -qq git
           git --version
 
+      # actions/checkout initialises a SHA-1 repository and cannot fetch this one; a clone detects its format.
       - name: Check out the tag
-        uses: actions/checkout@v5
-        with:
-          ref: ${{ github.ref_name }}
-          fetch-depth: 0
+        run: git clone --depth 1 --branch "$TAG" "https://github.com/$GITHUB_REPOSITORY.git" .
 
       - uses: pnpm/action-setup@v4
         with:

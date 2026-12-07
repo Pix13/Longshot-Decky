@@ -21,11 +21,9 @@ jobs:
           sudo apt-get install -y -qq git
           git --version
 
-      - uses: actions/checkout@v5
-        with:
-          # The branch ref is always advertised; a bare SHA is not yet on the server right after a push.
-          ref: ${{ github.ref_name }}
-          fetch-depth: 0
+      # actions/checkout initialises a SHA-1 repository and cannot fetch this one; a clone detects its format.
+      - name: Check out the branch
+        run: git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://github.com/$GITHUB_REPOSITORY.git" .
 
       - uses: pnpm/action-setup@v4
         with:
