@@ -34,7 +34,7 @@ function versionOf(s: State): string {
 export function tile(s: State): { exe: string; options: string; icon: string } {
   const version = versionOf(s);
   return {
-    exe: q(s.launcher),
+    exe: q(s.runner),
     options: `--play ${q(version)} --profile ${q(s.profile)} --launcher-home ${q(s.data_root)}`,
     icon: s.launcher,
   };
@@ -142,14 +142,14 @@ export async function openLauncher(s: State): Promise<{ ok: boolean; log?: strin
   if (!s.installed) return { ok: false, log: "install the launcher first" };
   const api = steam()?.Apps;
   if (!api?.RunGame) return { ok: false, log: "steam api unavailable" };
-  const exe = q(s.launcher);
+  const exe = q(s.runner);
   let appid = s.launcher_shortcut?.appid ?? 0;
   if (!exists(appid)) appid = byName(LAUNCHER_TILE);
   const fresh = !appid;
   if (fresh) appid = await api.AddShortcut(LAUNCHER_TILE, exe, "", "");
   api.SetShortcutName(appid, LAUNCHER_TILE);
   api.SetShortcutExe(appid, exe);
-  api.SetShortcutStartDir(appid, q(dirOf(s.launcher)));
+  api.SetShortcutStartDir(appid, q(dirOf(s.runner)));
   api.SetShortcutLaunchOptions(appid, "");
   api.SetShortcutIcon(appid, s.shortcut?.icon_path || s.launcher);
   await setLauncherShortcut(appid);

@@ -58,6 +58,7 @@ export interface State {
   launcher_version: string;
   channel: "stable" | "nightly";
   launcher: string;
+  runner: string;
   data_root: string;
   profiles: Profile[];
   profile: string;

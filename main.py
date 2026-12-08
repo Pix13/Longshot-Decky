@@ -7,6 +7,7 @@ import base64
 import hashlib
 import json
 import os
+import pwd
 import re
 import shutil
 import ssl
@@ -31,6 +32,9 @@ HOME = decky.DECKY_USER_HOME
 _xdg = os.environ.get("XDG_DATA_HOME", "")
 BASE = os.path.join(_xdg, "longshot") if _xdg.startswith("/") and USER in HOME else os.path.join(HOME, ".local/share/longshot")
 LAUNCHER = os.path.join(BASE, "LongshotLauncher.AppImage")
+# The executable Steam's tiles point at: a shell that runs the AppImage and keeps its errors, which
+# Steam's launch environment hides (the AppImage dies under it when launched directly).
+RUNNER = os.path.join(BASE, "run-launcher.sh")
 SETTINGS = os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "settings.json")
 SCHEMA = os.path.join(decky.DECKY_PLUGIN_DIR, "assets/settings.json")
 KEY = os.path.join(decky.DECKY_PLUGIN_DIR, "assets/release-key.pem")
@@ -45,9 +49,38 @@ _GAME_PROCESS = r"(^|/)Longshot\.x86_64( |$)|(^|/)longshot-builder( |$)"
 
 
 def _ids():
-    import pwd
     pw = pwd.getpwnam(USER)
     return pw.pw_uid, pw.pw_gid
+
+
+_RUNNER_BODY = (
+    "#!/bin/sh\n"
+    f'exec "{LAUNCHER}" "$@" 2>>"{BASE}/launcher.err"\n'
+)
+
+
+def _runner():
+    """The tile's executable: Steam's launch environment kills the AppImage directly (its window's
+    renderer quits within the second), a shell keeps the exit and its errors on disk. Made on demand,
+    owned by the player so Steam can run it."""
+    body = _RUNNER_BODY
+    try:
+        with open(RUNNER, encoding="utf-8") as f:
+            have = f.read()
+    except OSError:
+        have = ""
+    if have != body:
+        os.makedirs(BASE, exist_ok=True)
+        tmp = RUNNER + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(body)
+        os.chmod(tmp, 0o755)
+        os.replace(tmp, RUNNER)
+        try:
+            os.chown(RUNNER, *_ids())
+        except OSError:
+            pass
+    return RUNNER
 
 
 def _as_user(*cmd, env=None, timeout=120):
@@ -850,6 +883,7 @@ class Plugin:
             "launcher_version": _installed_tag(),
             "channel": channel,
             "launcher": LAUNCHER,
+            "runner": _runner(),
             "data_root": _data_root(),
             "profiles": await asyncio.to_thread(_profiles),
             "profile": profile,
