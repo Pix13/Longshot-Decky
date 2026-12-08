@@ -16,7 +16,7 @@ import {
 import { patchLibraryMenu } from "./menu";
 import { Page } from "./page";
 import { PAGE_ROUTE, openPage } from "./routes";
-import { TILE, syncTile } from "./shortcuts";
+import { TILE, openLauncher, syncTile } from "./shortcuts";
 
 const CHANNELS = [
   { data: "stable", label: "Stable releases" },
@@ -165,8 +165,10 @@ function Content() {
             disabled={!state.installed || !!busy || state.launcher_running}
             onClick={() =>
               run("Open", async () => {
-                const r = await launchLauncher();
-                if (!r.ok) toast(r.log || "failed");
+                const r = await openLauncher(state);
+                if (r.ok) return;
+                const b = await launchLauncher();      // Steam refused: the launcher runs anyway, behind Steam
+                if (!b.ok) toast(b.log || r.log || "failed");
               })
             }
           >

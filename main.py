@@ -862,6 +862,7 @@ class Plugin:
             "schema_count": len(_schema().get("settings", [])),
             "home": HOME,
             "shortcut": shortcut,
+            "launcher_shortcut": {"appid": s.get("launcher_appid", 0)},
         }
 
     async def set_shortcut(self, appid, exe, options):
@@ -871,6 +872,14 @@ class Plugin:
             s["shortcut"] = {"appid": appid, "exe": exe, "options": options, "art_version": art or 1}
         else:
             s.pop("shortcut", None)
+        await asyncio.to_thread(_save, s)
+
+    async def set_launcher_shortcut(self, appid):
+        s = await asyncio.to_thread(_load)
+        if appid:
+            s["launcher_appid"] = int(appid)
+        else:
+            s.pop("launcher_appid", None)
         await asyncio.to_thread(_save, s)
 
     async def latest_release(self):

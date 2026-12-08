@@ -70,6 +70,7 @@ export interface State {
   schema_count: number;
   home: string;
   shortcut?: { appid?: number; exe?: string; options?: string; art_version?: number; icon_path?: string };
+  launcher_shortcut?: { appid?: number };
 }
 
 export interface Release {

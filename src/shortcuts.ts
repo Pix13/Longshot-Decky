@@ -5,12 +5,15 @@ import type { State } from "./api";
 
 const getIcon = callable<[], { icon: string }>("get_icon");
 const setShortcut = callable<[appid: number, exe: string, options: string], void>("set_shortcut");
+const setLauncherShortcut = callable<[appid: number], void>("set_launcher_shortcut");
 
 const steam = () => (window as any).SteamClient;
 const appStore = () => (window as any).appStore;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export const TILE = "Longshot";
+// The launcher on its own (its window, no game): the tile Steam focuses when it starts it.
+export const LAUNCHER_TILE = "Longshot Launcher";
 
 // Quote a path for a launch option (Steam keeps it as one string).
 const q = (path: string) => `"${path}"`;
@@ -129,4 +132,24 @@ export function needsSync(s: State): boolean {
   const want = tile(s);
   const appid = s.shortcut?.appid ?? 0;
   return !exists(appid) || s.shortcut?.exe !== want.exe || s.shortcut?.options !== want.options;
+}
+
+// Opens the launcher through Steam, which brings its window to the front in Game Mode (gamescope follows
+// the app Steam starts); a shortcut of its own carries no --play. Returns an error when Steam cannot.
+export async function openLauncher(s: State): Promise<{ ok: boolean; log?: string }> {
+  if (!s.installed) return { ok: false, log: "install the launcher first" };
+  const api = steam()?.Apps;
+  if (!api?.RunGame) return { ok: false, log: "steam api unavailable" };
+  const exe = q(s.launcher);
+  let appid = s.launcher_shortcut?.appid ?? 0;
+  if (!exists(appid)) appid = byName(LAUNCHER_TILE);
+  const fresh = !appid;
+  if (fresh) appid = await api.AddShortcut(LAUNCHER_TILE, exe, "", "");
+  api.SetShortcutName(appid, LAUNCHER_TILE);
+  api.SetShortcutExe(appid, exe);
+  api.SetShortcutLaunchOptions(appid, "");
+  api.SetShortcutIcon(appid, s.shortcut?.icon_path || s.launcher);
+  await setLauncherShortcut(appid);
+  api.RunGame(String(appid), "", 0, 102);
+  return { ok: true };
 }
