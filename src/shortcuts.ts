@@ -2,6 +2,7 @@
 // SteamClient (only the frontend has it), with artwork from the launcher's own logo.
 import { callable } from "@decky/api";
 import type { State } from "./api";
+import { getState, launchLauncher } from "./api";
 
 const getIcon = callable<[], { icon: string }>("get_icon");
 const setShortcut = callable<[appid: number, exe: string, options: string], void>("set_shortcut");
@@ -17,6 +18,7 @@ export const LAUNCHER_TILE = "Longshot Launcher";
 
 // Quote a path for a launch option (Steam keeps it as one string).
 const q = (path: string) => `"${path}"`;
+const dirOf = (path: string) => path.slice(0, path.lastIndexOf("/")) || "/";
 
 // The version the tile plays: the profile's, else the library's default, else the newest.
 function versionOf(s: State): string {
@@ -147,9 +149,19 @@ export async function openLauncher(s: State): Promise<{ ok: boolean; log?: strin
   if (fresh) appid = await api.AddShortcut(LAUNCHER_TILE, exe, "", "");
   api.SetShortcutName(appid, LAUNCHER_TILE);
   api.SetShortcutExe(appid, exe);
+  api.SetShortcutStartDir(appid, q(dirOf(s.launcher)));
   api.SetShortcutLaunchOptions(appid, "");
   api.SetShortcutIcon(appid, s.shortcut?.icon_path || s.launcher);
   await setLauncherShortcut(appid);
+  // A shortcut Steam has just been told about is not in its app store yet: RunGame on it starts nothing.
+  for (let i = 0; i < 40 && !exists(appid); i++) await sleep(250);
   api.RunGame(String(appid), "", 0, 102);
-  return { ok: true };
+  // Started by Steam: the launcher's window is gamescope's to show, and the plugin sees the process.
+  for (let i = 0; i < 32; i++) {
+    await sleep(250);
+    if ((await getState()).launcher_running) return { ok: true };
+  }
+  // Steam did not start it (app info refused, AppError_9): started directly instead, window behind Steam.
+  const r = await launchLauncher();
+  return r.ok ? { ok: true, log: "started without Steam: its window can stay behind Steam" } : r;
 }
