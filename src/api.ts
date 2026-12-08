@@ -72,6 +72,7 @@ export interface State {
   home: string;
   shortcut?: { appid?: number; exe?: string; options?: string; art_version?: number; icon_path?: string };
   launcher_shortcut?: { appid?: number };
+  tile_icon: string;
 }
 
 export interface Release {

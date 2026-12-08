@@ -897,6 +897,7 @@ class Plugin:
             "home": HOME,
             "shortcut": shortcut,
             "launcher_shortcut": {"appid": s.get("launcher_appid", 0)},
+            "tile_icon": os.path.join(decky.DECKY_PLUGIN_DIR, "assets/longshot.png"),
         }
 
     async def set_shortcut(self, appid, exe, options):
@@ -981,9 +982,9 @@ class Plugin:
         return _schema()
 
     async def get_icon(self):
-        """The launcher's own logo, base64: the tiles' artwork."""
+        """The game's own logo, base64: the tiles' artwork."""
         try:
-            with open(os.path.join(decky.DECKY_PLUGIN_DIR, "assets/icon.png"), "rb") as f:
+            with open(os.path.join(decky.DECKY_PLUGIN_DIR, "assets/longshot.png"), "rb") as f:
                 return {"icon": base64.b64encode(f.read()).decode()}
         except OSError as e:
             decky.logger.error("icon: %s", e)

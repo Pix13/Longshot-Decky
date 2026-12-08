@@ -3,7 +3,6 @@ import { definePlugin, routerHook } from "@decky/api";
 import { FaGamepad } from "react-icons/fa";
 import {
   installLauncher,
-  launchLauncher,
   latestRelease,
   rollbackLauncher,
   setChannel,
@@ -16,7 +15,7 @@ import {
 import { patchLibraryMenu } from "./menu";
 import { Page } from "./page";
 import { PAGE_ROUTE, openPage } from "./routes";
-import { TILE, openLauncher, syncTile } from "./shortcuts";
+import { LAUNCHER_TILE, TILE, createLauncher, syncTile } from "./shortcuts";
 
 const CHANNELS = [
   { data: "stable", label: "Stable releases" },
@@ -161,18 +160,23 @@ function Content() {
         <PanelSectionRow>
           <ButtonItem
             layout="below"
-            description={state.installed ? (state.launcher_running ? "Already open" : "Builds, updates and plays; settings are in this plugin") : "Install the launcher first"}
-            disabled={!state.installed || !!busy || state.launcher_running}
+            description={
+              !state.installed ? "Install the launcher first"
+                : state.launcher_shortcut?.appid ? "In your Steam library: start it like any non-Steam app"
+                : "A tile in your Steam library for the launcher, started like any non-Steam app"
+            }
+            disabled={!state.installed || !!busy}
             onClick={() =>
-              run("Open", async () => {
-                const r = await openLauncher(state);
-                if (r.ok) return;
-                const b = await launchLauncher();      // Steam refused: the launcher runs anyway, behind Steam
-                if (!b.ok) toast(b.log || r.log || "failed");
+              run("Launcher", async () => {
+                const r = await createLauncher(state);
+                if (!r.ok) throw new Error(r.log || "failed");
+                toast(r.log === "added to your Steam library"
+                  ? `${LAUNCHER_TILE} added to your library: restart Steam if it is running`
+                  : `${LAUNCHER_TILE} tile updated`);
               })
             }
           >
-            Open the launcher
+            {state.launcher_shortcut?.appid ? "Update the launcher tile" : "Create launcher tile"}
           </ButtonItem>
         </PanelSectionRow>
         <PanelSectionRow>

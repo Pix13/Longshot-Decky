@@ -13,9 +13,10 @@ saves; this plugin drives it. It is not a copy of the launcher and needs one ins
 2. Download the latest `longshot-decky-v*-Decky.zip` from
    [Releases](https://github.com/Pix13/Longshot-Decky/releases).
 3. Decky settings > Developer > Install Plugin from ZIP File.
-4. In the plugin's panel: pick a channel, **Install** the launcher, then open it and create a
-   profile and build a version from your own copy of the game. **Add to Steam** puts the tile in
-   your library; **Settings** holds the launch options.
+4. In the plugin's panel: pick a channel, **Install** the launcher, then **Create launcher tile** and
+   start the launcher from your Steam library like any non-Steam app; create a profile and build a
+   version from your own copy of the game. **Add to Steam** puts the game's tile in your library;
+   **Settings** holds the launch options.
 
 ## What it does
 
@@ -34,8 +35,10 @@ saves; this plugin drives it. It is not a copy of the launcher and needs one ins
   read-only while a game runs.
 - **Switches.** The profile's `longshot_env.txt` (`NAME=VALUE` lines the game reads at each start)
   is edited here too.
+- **The launcher tile.** `Create launcher tile` puts the launcher itself in the library, on its own
+  tile with the game's logo: it starts like any non-Steam app, and gamescope gives it the screen.
 - **The tile.** `Add to Steam` makes one library entry that starts the launcher on the profile's
-  version, with artwork composed from the launcher's logo, and an item in its library menu that
+  version, with artwork composed from the game's logo, and an item in its library menu that
   opens this page.
 
 It does not fetch the game, keys or firmware, and installs nothing else.
@@ -74,7 +77,8 @@ every tag: `pnpm build`, package, checksum, publish.
 | `src/menu.tsx` | The item in the tile's library menu. |
 | `assets/settings.json` | The rows, from `tools/gen-settings.py`. |
 | `assets/release-key.pem` | The launcher's release signing key, for the sums' signature. |
-| `assets/icon.png` | The launcher's logo, for the tile's artwork. |
+| `assets/icon.png` | The plugin's own icon. |
+| `assets/longshot.png` | The game's logo, for the tiles' artwork. |
 
 ## Notes
 

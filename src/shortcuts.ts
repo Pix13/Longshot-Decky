@@ -2,7 +2,6 @@
 // SteamClient (only the frontend has it), with artwork from the launcher's own logo.
 import { callable } from "@decky/api";
 import type { State } from "./api";
-import { getState, launchLauncher } from "./api";
 
 const getIcon = callable<[], { icon: string }>("get_icon");
 const setShortcut = callable<[appid: number, exe: string, options: string], void>("set_shortcut");
@@ -13,7 +12,7 @@ const appStore = () => (window as any).appStore;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export const TILE = "Longshot";
-// The launcher on its own (its window, no game): the tile Steam focuses when it starts it.
+// The launcher on its own (its window, no game): a plain non-Steam tile the player starts from Steam.
 export const LAUNCHER_TILE = "Longshot Launcher";
 
 // Quote a path for a launch option (Steam keeps it as one string).
@@ -122,7 +121,7 @@ export async function syncTile(s: State): Promise<number> {
   steam().Apps.SetShortcutName(appid, TILE);
   steam().Apps.SetShortcutExe(appid, exe);
   steam().Apps.SetShortcutLaunchOptions(appid, options);
-  steam().Apps.SetShortcutIcon(appid, s.shortcut?.icon_path || s.launcher);
+  steam().Apps.SetShortcutIcon(appid, s.tile_icon || s.launcher);
   if (fresh || s.shortcut?.art_version !== 1) await artwork(appid);
   await setShortcut(appid, exe, options);
   return appid;
@@ -136,12 +135,12 @@ export function needsSync(s: State): boolean {
   return !exists(appid) || s.shortcut?.exe !== want.exe || s.shortcut?.options !== want.options;
 }
 
-// Opens the launcher through Steam, which brings its window to the front in Game Mode (gamescope follows
-// the app Steam starts); a shortcut of its own carries no --play. Returns an error when Steam cannot.
-export async function openLauncher(s: State): Promise<{ ok: boolean; log?: string }> {
+// Makes the launcher's tile (or updates it): it starts the launcher from Steam's library like any other
+// non-Steam app. Nothing is launched here; the player opens it from Steam.
+export async function createLauncher(s: State): Promise<{ ok: boolean; log?: string }> {
   if (!s.installed) return { ok: false, log: "install the launcher first" };
   const api = steam()?.Apps;
-  if (!api?.RunGame) return { ok: false, log: "steam api unavailable" };
+  if (!api?.AddShortcut) return { ok: false, log: "steam api unavailable" };
   const exe = q(s.runner);
   let appid = s.launcher_shortcut?.appid ?? 0;
   if (!exists(appid)) appid = byName(LAUNCHER_TILE);
@@ -151,17 +150,14 @@ export async function openLauncher(s: State): Promise<{ ok: boolean; log?: strin
   api.SetShortcutExe(appid, exe);
   api.SetShortcutStartDir(appid, q(dirOf(s.runner)));
   api.SetShortcutLaunchOptions(appid, "");
-  api.SetShortcutIcon(appid, s.shortcut?.icon_path || s.launcher);
+  api.SetShortcutIcon(appid, s.tile_icon);
+  await artwork(appid);
   await setLauncherShortcut(appid);
-  // A shortcut Steam has just been told about is not in its app store yet: RunGame on it starts nothing.
-  for (let i = 0; i < 40 && !exists(appid); i++) await sleep(250);
-  api.RunGame(String(appid), "", 0, 102);
-  // Started by Steam: the launcher's window is gamescope's to show, and the plugin sees the process.
-  for (let i = 0; i < 32; i++) {
-    await sleep(250);
-    if ((await getState()).launcher_running) return { ok: true };
-  }
-  // Steam did not start it (app info refused, AppError_9): started directly instead, window behind Steam.
-  const r = await launchLauncher();
-  return r.ok ? { ok: true, log: "started without Steam: its window can stay behind Steam" } : r;
+  return { ok: true, log: fresh ? "added to your Steam library" : "tile updated" };
+}
+
+// True when the tile is missing, or starts another launcher path.
+export function launcherNeedsSync(s: State): boolean {
+  const appid = s.launcher_shortcut?.appid ?? 0;
+  return !appid || !exists(appid);
 }
