@@ -1,6 +1,6 @@
 {
   "name": "longshot-decky",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "Longshot from Game Mode: the launcher's channels and updates, every launch option as a setting",
   "type": "module",
   "scripts": {
